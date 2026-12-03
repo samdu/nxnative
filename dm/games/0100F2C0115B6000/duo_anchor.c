@@ -14,14 +14,23 @@ static inline float fab(float x) { return x < 0 ? -x : x; }
 static inline float f(const char *p, int off) { return *(const float *)(p + off); }
 static inline const char *parent(const char *p) { return *(const char *const *)(p + 0x18); }
 
-// The panes the edge rule moved, with the global y each had once moved: state +0x1000, 256 entries of {pane, y} (16 bytes), next at +0xff8. A pane counts as carrying
-// the shift only while its matrix still holds that y: one computed again without the shift (a list scrolled back inside the edge, a menu laid out again) no longer
-// counts, nor does a freed pane whose memory a new one took (a plain list of moved panes blocked the inventory cursor under a pane moved long before)
+// The panes the edge rule moved, with the global y each had once moved: state +0x1000, {pane, y} entries (16 bytes; 768 to the state page's end, 256 with the
+// trials' records at +0x2000), next at +0xff8. A pane counts as carrying the shift only while its matrix still holds that y: one computed again without the shift (a
+// list scrolled back inside the edge, a menu laid out again) no longer counts, nor does a freed pane whose memory a new one took (a plain list of moved panes blocked
+// the inventory cursor under a pane moved long before). A new entry takes the first free or stale one from next on; a live one is never overwritten (game
+// memory stays mapped: a freed pane's y is read, not used)
+#ifndef RING   // -DRING=<n>: a smaller ring, for trials of a full one
+#ifdef DUO_DEBUG
+#define RING 256
+#else
+#define RING 768
+#endif
+#endif
 struct moved { const char *pane; float y; u32 pad; };
 static inline __attribute__((always_inline)) struct moved *ring(const float *st) { return (struct moved *)((char *)st - 0x80 + 0x1000); }
 static inline __attribute__((always_inline)) int carries(const float *st, const char *p) {
     struct moved *r = ring(st);
-    for (int i = 0; i < 256; i++) if (r[i].pane == p) return r[i].y == f(p, 0x8c);
+    for (int i = 0; i < RING; i++) if (r[i].pane == p) return r[i].y == f(p, 0x8c);
     return 0;
 }
 
@@ -80,10 +89,18 @@ void duo_calc(char *pane, const float *st) {
     if (fab(ty) - gh / 2 >= 540) { REC(4); return; }
     for (const char *a = p; a; a = parent(a)) if (carries(st, a)) { REC(6); return; }   // an ancestor carries the shift (the whole chain: checking only the
     // parent let each level of a widget move once more)
+    // its entry: its own, or the first free or stale one from next on. With none (every entry live) it is not moved: left in the band rather than moved where an
+    // evicted ancestor's widgets would be moved twice (with a ring of 24, the hearts went off the screen)
+    struct moved *r = ring(st);
+    u32 *next = (u32 *)((char *)st - 0x80 + 0xff8);
+    int k = -1;
+    for (int i = 0; i < RING; i++) if (r[i].pane == pane) { k = i; break; }
+    if (k < 0) {
+        u32 j = *next % RING;
+        for (int i = 0; i < RING; i++, j = j + 1 == RING ? 0 : j + 1) if (!r[j].pane || r[j].y != f(r[j].pane, 0x8c)) { k = (int)j; *next = j + 1; break; }
+        if (k < 0) { REC(5); return; }
+    }
     g[7] = ty + (ty > 0 ? d : -d);
     REC(7);
-    struct moved *r = ring(st);
-    for (int i = 0; i < 256; i++) if (r[i].pane == pane) { r[i].y = g[7]; return; }
-    u32 *next = (u32 *)((char *)st - 0x80 + 0xff8);
-    r[*next & 255].pane = pane; r[*next & 255].y = g[7]; *next += 1;
+    r[k].pane = pane; r[k].y = g[7];
 }
