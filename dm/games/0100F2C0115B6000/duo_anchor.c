@@ -50,6 +50,15 @@ void duo_calc(char *pane, const float *st) {
     if (fab(g[7]) < 60 && gh <= st[6] * u && ((gw >= st[4] * u && fab(g[3]) < 60 && gh >= 810) || gh >= 1076)) {
         // once per computation, as a move: the y scale's low bits carry the same tag. A Capture pane (flags +0x58 bit 6, its matrix kept) is reached again without
         // one, and was stretched each time until it passed the tallest (the ability wheel's C_CaptureBG_00 at k cubed)
+        // A Capture pane with children draws them captured at its own size: grown instead (its height, +0x54, tagged the same way), it captures more above and
+        // below at the same scale. Stretched, the map's terrain (drawn through N_Capture_00, 2250 x 1080) came out 1.24 times as tall as the pins drawn over it. One
+        // without children grabs the frame (the ability wheel's C_CaptureBG_00) and is stretched: grown, its grab missed the picture's bottom
+        if ((pane[0x58] & 0x40) && !leaf) {
+            float *h = (float *)(pane + 0x54);
+            if (g[5] != 0 && (bits(*h) & 0x3ff) != 0x2a5) *h = tagged(*h * (gh < 1080 ? (gh + 2 * d) / gh : st[1]));
+            REC(1);
+            return;
+        }
         if (leaf && g[5] != 0 && !stretched(g)) { float k = gh < 1080 ? (gh + 2 * d) / gh : st[1]; g[4] *= k; g[5] = tagged(g[5] * k); g[6] *= k; g[7] *= k; }
         REC(1);
         return;
