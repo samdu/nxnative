@@ -651,6 +651,24 @@ def screen_shape(ctx):
             (0x22dc2c0, 'const', 8, 23, 'a 16:9 constant with a 1280x720 viewport'))):
         aspect_site(k, site, kind, n, b, why)
     TANF, ATANF = 0x2bb7470, 0x2bb7480
+    # The game camera's own projection (1.4.3 main+0x628c14): it fills its sead::PerspectiveProjection's fields itself, setFovy_ inlined (fovy +0x13c of its parameters
+    # into +0xa0, sin / cos / tan of half into +0xa4..+0xac, then the aspect +0x140 into +0xb0, site 0 above), so the fovy stubs never saw it: the aspect alone took the
+    # screen's ratio and the taller picture lost 16:9's sides (a crop, the vertical view unchanged; Mac, against the 16:9 picture). Where the fovy is loaded (+0x628c3c),
+    # one whose aspect is near 16:9 is widened to 2 atan(tan(fovy / 2) x k) while the screen shape is on, before the inlined code derives sin / cos / tan from it:
+    # 16:9's sides kept, more above and below. From the parameter, each update, so never widened twice. s1 (0.5 there) is set again; the frame keeps x30 (the code calls next)
+    fs_site(0x628c3c, '603e41bd')   # ldr s0,[x19,#0x13c]
+    start = here(); emit(0xbd413e60); emit(ADRP(16, here(), FS_STATE_OFF))
+    back = start + 4 * 19
+    emit(0xb9405a11); emit(0x34000011 | ((back - here()) // 4) << 5)              # ldr w17,[x16,#0x58]; cbz w17,back (off)
+    for w in (0xbd414261, 0x1e260031, 0x52800010 | 0x4e39 << 5, 0x72a00010 | 0x3fe2 << 5, 0x4b100231, 0x53127e31):   # s1 = aspect +0x140; (bits - bits(16/9 - 0.0098)) >> 18
+        emit(w)
+    emit(0x35000011 | ((back - here()) // 4) << 5)                                # cbnz: not 16:9, back
+    emit(0x1e2c1001); emit(0x1e210800); emit(B(here(), TANF) | 0x80000000)        # tanf(fovy x 0.5)
+    emit(ADRP(16, here(), FS_STATE_OFF)); emit(0xbd405e01); emit(0x1e210800)     # x k (state +0x5c)
+    emit(B(here(), ATANF) | 0x80000000); emit(0x1e202800)                         # atanf, x 2
+    assert here() == back
+    emit(0x1e2c1001); emit(B(here(), 0x628c40))                                   # back: fmov s1,#0.5
+    fs_put(0x628c3c, [B(0x628c3c, start)], 'game camera fovy (inlined setFovy_): widened for a view of the screen\'s ratio, 16:9\'s sides kept')
     FOV_BODY = (None, 0xbd405a01, 0x1e202028, 0x540003e0, 'ratio', 0x1e213842, 0x1e20c042, 0xbd406203, 0x1e232040, 0x5400032a,
                 0xb940a269, 0x9104020a, 0x5280080b, 0xb840454c, 0x6b09019f, 0x54000260, 0x7100056b, 0x54ffff81,
                 'half_to_s0', 'tanf', None, 0xbd405e01, 0x1e210800, 'atanf', 's0_to_half', 0x1e202800, 0xbd00a260,
