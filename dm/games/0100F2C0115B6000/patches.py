@@ -705,6 +705,19 @@ def screen_shape(ctx):
         fs_put(site, [B(site, start)], why)
     ui_band(0x10cc944, 0xad000420, 'screen shape: the 2D layer\'s 16:9 ortho matrix copied as a 16:9 band in the middle of the taller picture')
     ui_band(0x10b7c4c, 0xf9401069, 'screen shape: the text composites\' 16:9 ortho (before the quad\'s matrix) as a 16:9 band in the middle')
+    # Projection texgen (nn::ui2d's texture coordinate generation, main+0x10d3bf8; its types 3 to 6) maps a pane's positions to the screen through an ortho of the
+    # screen size (s1 width, s0 height, from the layout or the captured texture) times the pane's global matrix. The screen it samples (a Capture pane's grab of the
+    # frame: the ability wheel's frozen background) is the whole taller picture, which the band draws as 1080 / k of the layout's height: with 16:9's height the
+    # picture came back 0.8 as tall, clamped streaks above and below. At main+0x10d3cc4 (types 3 to 6 only), a 16:9 size has its height multiplied by k (state
+    # +0x5c, 16:9 over the screen's ratio), the band's own scale. Counts at state +0x260
+    fs_site(0x10d3cc4, '08102c1e')
+    start = here()
+    for w in (0x1e201822, 0x1e260051, 0x5289c730, 0x72a7fc50, 0x4b100231, 0x53127e31, 0x35000131,   # w / h near 16:9, else the original
+              'adrp', 0xb9405a11, 0x340000d1, 0xbd405e02, 0x1e220800,                            # ratio on (state +0x58); h x k (state +0x5c)
+              0xb9426211, 0x11000631, 0xb9026211, 0x1e2c1008):                                   # count; fmov s8,#0.5 (the original)
+        emit(ADRP(16, here(), FS_STATE_OFF) if w == 'adrp' else w)
+    emit(B(here(), 0x10d3cc8))
+    fs_put(0x10d3cc4, [B(0x10d3cc4, start)], 'screen shape: projection texgen from a 16:9 screen size samples the whole taller picture (height x k)')
     # The HUD camera's matrix (doUpdateMatrix, 1.4.3 main+0x27d5438): Breath of the Wild's stub, the same leaf code
     fs_site(0x27d5444, '0188552d')
     start = here(); emit(0x2d558801); emit(ADRP(16, here(), FS_STATE_OFF))   # ldp s1,s2,[x0,#0xac] (tan, aspect)
