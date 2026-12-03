@@ -22,6 +22,7 @@
 #include "save_sync.h"
 #include "dm_lan_peers.h"
 #import "CloudSaves.h"
+#import "ModsFolder.h"
 
 void dm_gamepad_active(void);
 void dm_gamepad_inactive(void);
@@ -166,6 +167,7 @@ static void launcher_done(void) { [g_root startGame]; }
         dm_lan_apply_saved_peers();
         dm_lan_discovery_start();   // A prompt still on screen does not hold the game or clear the player's choice.
     }
+    dm_mods_env();   // the launcher's mods folder into DM_ROMFS_OVERLAY, before the game mounts its RomFS (ModsFolder.m)
     dm_cloud_saves_env();   // DM_SAVE_SYNC from the launcher's Cloud saves pick, before the game's first save mount reads it (CloudSaves.m, save_sync.h)
     front_hud_env();   // apply the Play selection before the device check and game view (GitHub issue #840)
     const char *dev = front_ios_device_check();

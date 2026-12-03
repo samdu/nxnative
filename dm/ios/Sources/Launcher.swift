@@ -10,6 +10,45 @@ import os
 
 private func info(_ key: String) -> Any? { Bundle.main.object(forInfoDictionaryKey: key) }
 
+/// Mods: a folder of RomFS mods kept as Peanuts, Eden and Atmosphère keep them (<mods>/<name>/romfs/), read in place through a bookmark
+/// (ModsFolder.m); at Play each mod in it goes into DM_ROMFS_OVERLAY in name order.
+private struct IOSModsRow: View {
+    let folder: String
+    let mods: [String]
+    let note: String
+    let choose: () -> Void
+    let clear: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            RowLabel(icon: "puzzlepiece.extension", changed: !folder.isEmpty, changedHelp: "Mods folder chosen") {
+                HStack(spacing: 6) {
+                    Text("Mods")
+                    InfoButton(title: "Mods",
+                               text: "Choose a folder of RomFS mods, each as <name>/romfs (the layout Peanuts, Eden and Atmosphère use), or one mod's own folder. A synced folder (Syncthing) is read in place, so a mod updated on another device is used at the next start. Mods are searched in name order; code mods (exefs) do not run on iPhone.")
+                }
+                if !folder.isEmpty {
+                    Text(mods.isEmpty ? "\((folder as NSString).lastPathComponent): no mods found" : mods.joined(separator: ", "))
+                        .font(.footnote).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
+                }
+                if !note.isEmpty {
+                    Text(note).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            if folder.isEmpty {
+                Button("Choose Folder…", action: choose).fixedSize()
+            } else {
+                Menu("Change…") {
+                    Button("Choose a Different Folder…", action: choose)
+                    Button("Turn Off Mods", role: .destructive, action: clear)
+                }
+                .fixedSize()
+            }
+        }
+    }
+}
+
 /// Cloud saves: an iCloud Drive folder shared with the Mac app (chosen in its settings window's
 /// Cloud saves row too). The host brings the save in from there when the game starts and
 /// sends it there after each save (dm/host/save_sync.h); the folder is a bookmark (CloudSaves.m).
@@ -70,6 +109,10 @@ private struct LauncherView: View {
     @State private var asking: SaveSyncReport.Step?
     @State private var pickingCloudFolder = false
     @State private var pickingFiles = false   // the pick is for a plain save folder
+    @State private var pickingMods = false   // the pick is for the mods folder (the one folder importer serves both rows)
+    @State private var modsFolder = ""
+    @State private var modsList: [String] = []
+    @State private var modsNote = ""
     @State private var cloudFolder = ""
     @State private var cloudFiles = false
     @State private var cloudNote = ""
@@ -112,6 +155,12 @@ private struct LauncherView: View {
         .fileImporter(isPresented: $pickingCloudFolder, allowedContentTypes: [.folder]) { result in
             switch result {
             case .success(let url):
+                if pickingMods {
+                    pickingMods = false
+                    modsNote = dm_store_mods_folder(url) ? "" : "That folder could not be remembered — try a different one."
+                    refreshMods()
+                    return
+                }
                 if pickingFiles ? dm_store_plain_save_folder(url) : dm_store_cloud_saves(url) {
                     cloudNote = "Saved. The game uses this folder when you press Play."
                     refreshCloudSaves()
@@ -120,7 +169,8 @@ private struct LauncherView: View {
                 }
             case .failure(let error):
                 let ns = error as NSError
-                if error is CancellationError || (ns.domain == NSCocoaErrorDomain && ns.code == NSUserCancelledError) { return }
+                if error is CancellationError || (ns.domain == NSCocoaErrorDomain && ns.code == NSUserCancelledError) { pickingMods = false; return }
+                if pickingMods { pickingMods = false; modsNote = "That folder could not be opened — try a different one."; return }
                 fputs("launcher: cloud-save folder picker failed: \(error.localizedDescription)\n", stderr)
                 cloudNote = "That folder could not be opened — try a different one."
             }
@@ -150,11 +200,19 @@ private struct LauncherView: View {
         // Rotation turns the screen as soon as it is picked, before Play (front_ios.m dm_rotation_set); the saved pick at once when the screen shows
         .onAppear {
             refreshCloudSaves()
+            refreshMods()
             LanPlay.follow(m)
             if let v = m.values["DM_ROTATION"] { dm_rotation_set(v) }
         }
         .onChange(of: m.values["DM_NETWORK"] ?? "") { _, _ in LanPlay.follow(m) }
         .onChange(of: m.values["DM_ROTATION"]) { _, v in if let v { dm_rotation_set(v) } }
+    }
+
+    private func refreshMods() {
+        var stale: ObjCBool = false
+        modsFolder = dm_mods_folder_path(&stale) ?? ""
+        modsList = dm_mods_folder_mods()
+        if stale.boolValue && modsFolder.isEmpty { modsNote = "The mods folder you chose before is no longer readable. Please choose it again." }
     }
 
     private func refreshCloudSaves() {
@@ -203,6 +261,13 @@ private struct LauncherView: View {
                         choose: { pickingFiles = false; pickingCloudFolder = true },
                         chooseFiles: { pickingFiles = true; pickingCloudFolder = true },
                         clear: { dm_clear_cloud_saves(); refreshCloudSaves(); cloudNote = "" }
+                    )
+                    IOSModsRow(
+                        folder: modsFolder,
+                        mods: modsList,
+                        note: modsNote,
+                        choose: { pickingMods = true; pickingCloudFolder = true },
+                        clear: { dm_clear_mods_folder(); refreshMods(); modsNote = "" }
                     )
                 }
                 if PrewarmManifestUpdate.available || PrewarmUpload.available {
