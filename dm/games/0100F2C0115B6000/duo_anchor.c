@@ -72,14 +72,15 @@ void duo_calc(char *pane, const float *st) {
         float inner = st[3] > 100 ? st[3] * u : 240;
         if (fab(ty) < inner || fab(g[3]) < 500) { REC(3); return; }
         for (const char *a = p; parent(a); a = parent(a)) if (fab(f(a, 0x8c)) >= 60 || f(a, 0x50) > 200 || f(a, 0x54) > 200) { REC(9); return; }
-        // nor a row of a list that reaches inside the inner distance: a sibling of the same size nearer the middle (not moved, so its matrix holds its own place)
-        // keeps the whole list in the band. The rows decide alone otherwise, and a talk's choices split (Hestu's four, on the right at 672: the two from -276 down
-        // moved 132 away from the two above; iPhone Duo). Children: list head +0x20, each child's link at +8 (next +0x10)
-        int n = 0;
-        for (const char *l = *(const char *const *)(p + 0x28); l != p + 0x20 && n < 64; l = *(const char *const *)(l + 8), n++) {
-            const char *s = l - 8;
-            if (s != pane && f(s, 0x50) == f(pane, 0x50) && f(s, 0x54) == f(pane, 0x54) && fab(f(s, 0x8c)) < inner) { REC(11); return; }
-        }
+    }
+    // nor a row of a list that reaches inside the inner distance: a sibling of the same size nearer the middle than 240 (not moved, so its matrix holds its own
+    // place) keeps the whole list in the band. The rows decide alone otherwise, and a talk's choices split: the rows (N_BtnIn_00 to _05, 60 x 60 under
+    // N_BtnNum_00, 78 apart, on the right at 696) from -276 down moved 132 away from those above by the inner rule (Hestu's four; iPhone Duo), and a sixth at
+    // -434 by the edge rule (Mac). Children: list head +0x20, each child's link at +8 (next +0x10)
+    int n = 0;
+    for (const char *l = *(const char *const *)(p + 0x28); l != p + 0x20 && n < 64; l = *(const char *const *)(l + 8), n++) {
+        const char *s = l - 8;
+        if (s != pane && f(s, 0x50) == f(pane, 0x50) && f(s, 0x54) == f(pane, 0x54) && fab(f(s, 0x8c)) < 240) { REC(11); return; }
     }
     // a pane whose matrix still holds the shift it was given: reached again without a recomputation (flags +0x58 bit 6 jump to the inline path's hook past the
     // calculation), it is not moved twice
