@@ -73,15 +73,6 @@ void duo_calc(char *pane, const float *st) {
         if (fab(ty) < inner || fab(g[3]) < 500) { REC(3); return; }
         for (const char *a = p; parent(a); a = parent(a)) if (fab(f(a, 0x8c)) >= 60 || f(a, 0x50) > 200 || f(a, 0x54) > 200) { REC(9); return; }
     }
-    // nor a row of a list that reaches inside the inner distance: a sibling of the same size nearer the middle than 240 (not moved, so its matrix holds its own
-    // place) keeps the whole list in the band. The rows decide alone otherwise, and a talk's choices split: the rows (N_BtnIn_00 to _05, 60 x 60 under
-    // N_BtnNum_00, 78 apart, on the right at 696) from -276 down moved 132 away from those above by the inner rule (Hestu's four; iPhone Duo), and a sixth at
-    // -434 by the edge rule (Mac). Children: list head +0x20, each child's link at +8 (next +0x10)
-    int n = 0;
-    for (const char *l = *(const char *const *)(p + 0x28); l != p + 0x20 && n < 64; l = *(const char *const *)(l + 8), n++) {
-        const char *s = l - 8;
-        if (s != pane && f(s, 0x50) == f(pane, 0x50) && f(s, 0x54) == f(pane, 0x54) && fab(f(s, 0x8c)) < 240) { REC(11); return; }
-    }
     // a pane whose matrix still holds the shift it was given: reached again without a recomputation (flags +0x58 bit 6 jump to the inline path's hook past the
     // calculation), it is not moved twice
     if (carries(pane)) return;
@@ -90,6 +81,17 @@ void duo_calc(char *pane, const float *st) {
     if (fab(ty) - gh / 2 >= 540) { REC(4); return; }
     for (const char *a = p; a; a = parent(a)) if (carries(a)) { REC(6); return; }   // an ancestor carries the shift (the whole chain: checking only the
     // parent let each level of a widget move once more)
+    // nor a row of a list that reaches inside the inner distance: a sibling of the same size on the same side, nearer the middle than 240 and computed (y 0 is a
+    // sibling whose matrix is not computed yet: the map's frame walls and the hearts stayed in the band by one), keeps the whole list in the band (not moved, its
+    // matrix holds its own place). The rows decide alone otherwise, and a talk's choices split: the rows (N_BtnIn_00 to _05, 60 x 60 under N_BtnNum_00, 78 apart,
+    // on the right at 696) from -276 down moved 132 away from those above by the inner rule (Hestu's four; iPhone Duo), and a sixth at -434 by the edge rule (Mac).
+    // Children: list head +0x20, each child's link at +8 (next +0x10)
+    int n = 0;
+    for (const char *l = *(const char *const *)(p + 0x28); l != p + 0x20 && n < 64; l = *(const char *const *)(l + 8), n++) {
+        const char *s = l - 8;
+        float sy = f(s, 0x8c);
+        if (s != pane && f(s, 0x50) == f(pane, 0x50) && f(s, 0x54) == f(pane, 0x54) && sy != 0 && fab(sy) < 240 && (sy > 0) == (ty > 0)) { REC(11); return; }
+    }
     g[7] = tagged(ty + (ty > 0 ? d : -d));
     REC(7);
 }
