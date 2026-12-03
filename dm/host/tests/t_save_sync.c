@@ -28,6 +28,9 @@
 //        or when there is no save; the oldest beyond 10 go while sync's backups and player folders stay; an unwritable backups folder does not stop the game;
 //        with sync on, the copy is the save the game starts from (the cloud's when it came in); after a pull that did not finish, the copy is this device's save put back,
 //        and a save the mount refuses (a journal that cannot be put back or read) is not copied
+//   (23) a plain save folder (DM_SAVE_SYNC_FILES): a new device takes the folder's files and none of the folder's other files; a save sends only the changed file;
+//        another device's save comes in; a removed file goes; a folder Syncthing is writing is not read; both changed waits for a choice with no front end;
+//        a copy that stops part way is finished at the next start without a question; a second device's first sync asks
 #include "../save_sync.h"
 static int test_snapshot_committed_unlocked(const char *save, const char *snap);
 #define ss_snapshot_committed_unlocked test_snapshot_committed_unlocked
@@ -1379,6 +1382,88 @@ int main(int argc, char **argv) {
         }
         unsetenv("DM_SAVE"); unsetenv("DM_SAVE_SYNC"); unsetenv("DM_CONTROL_NACP");
     }
+    printf("(23) a plain save folder (DM_SAVE_SYNC_FILES)\n");
+    {
+        char F[1200], S[1200], S2[1200], f[1400], line[1024];
+        snprintf(F, sizeof F, "%s/plain/user/%s", root, DM_GAME_ID); snprintf(S, sizeof S, "%s/plain/dev1/save", root); snprintf(S2, sizeof S2, "%s/plain/dev2/save", root);
+        snprintf(f, sizeof f, "%s/slot_00", F); mkd(f); snprintf(f, sizeof f, "%s/.stfolder", F); mkd(f);
+        snprintf(f, sizeof f, "%s/option.sav", F); put(f, "opt"); set_mtime(f, 1700000000);
+        snprintf(f, sizeof f, "%s/slot_00/progress.sav", F); put(f, "p0"); set_mtime(f, 1700000100);
+        snprintf(f, sizeof f, "%s/save.dmsync", F); put(f, "packed, not part of the save");
+        snprintf(f, sizeof f, "%s/option.sync-conflict-20261201-000000-ABCDEFG.sav", F); put(f, "conflict copy");
+        setenv("DM_SAVE_SYNC_FILES", "1", 1);
+        mkd(S);   // its folder exists, as Documents/save does (the store lock lies beside it)
+        // (a) a device with no save: the folder's files come in, and nothing that is not part of the save
+        CHECK(session(S, F, NULL, NULL) == 0, "files: a new device's start");
+        snprintf(p, sizeof p, "%s/option.sav", S); snprintf(q, sizeof q, "%s/slot_00/progress.sav", S);
+        CHECK(same(p, "opt") && same(q, "p0") && mtime_of(q) == 1700000100, "files: the folder's save came in with its dates");
+        snprintf(p, sizeof p, "%s/save.dmsync", S); snprintf(q, sizeof q, "%s/.stfolder", S); snprintf(u, sizeof u, "%s/option.sync-conflict-20261201-000000-ABCDEFG.sav", S);
+        CHECK(!exists(p) && !exists(q) && !exists(u), "files: save.dmsync, .stfolder and a conflict copy stay out of the save");
+        snprintf(p, sizeof p, "%s.folder-sync", S); snprintf(q, sizeof q, "%s.sync", S);
+        CHECK(exists(p) && !exists(q), "files: its own sync state (.folder-sync), not the packed file's");
+        // (b) a save: the changed file goes to the folder; the unchanged one is not rewritten; the ignored ones stay
+        snprintf(p, sizeof p, "%s/option.sav", F); struct stat before; stat(p, &before);
+        CHECK(session(S, F, "slot_00/progress.sav", "p1") == 0, "files: a save is sent");
+        snprintf(q, sizeof q, "%s/slot_00/progress.sav", F); struct stat after; stat(p, &after);
+        CHECK(same(q, "p1") && after.st_ino == before.st_ino && after.st_mtimespec.tv_sec == 1700000000, "files: the saved file is in the folder, the unchanged one untouched");
+        snprintf(p, sizeof p, "%s/save.dmsync", F); snprintf(q, sizeof q, "%s/.stfolder", F); snprintf(u, sizeof u, "%s/option.sync-conflict-20261201-000000-ABCDEFG.sav", F);
+        CHECK(exists(p) && exists(q) && exists(u), "files: the folder's other files stay");
+        snprintf(p, sizeof p, "%s.mirror", S);
+        {   int tmps = 0; DIR *d = opendir(F); struct dirent *e; while (d && (e = readdir(d))) tmps += !strncmp(e->d_name, ".syncthing.", 11); if (d) closedir(d);
+            CHECK(!exists(p) && !tmps, "files: no mirror journal and no temporary file left"); }
+        // (c) another device's save synced into the folder: it comes in at the next start, this device's kept
+        snprintf(p, sizeof p, "%s/option.sav", F); put(p, "opt-peanuts"); set_mtime(p, 1800000000);
+        snprintf(p, sizeof p, "%s/slot_01", F); mkd(p); snprintf(p, sizeof p, "%s/slot_01/progress.sav", F); put(p, "q0");
+        CHECK(session(S, F, NULL, NULL) == 0, "files: the start after another device saved");
+        snprintf(p, sizeof p, "%s/option.sav", S); snprintf(q, sizeof q, "%s/slot_01/progress.sav", S); backup_of(S, "local", u, sizeof u);
+        CHECK(same(p, "opt-peanuts") && same(q, "q0") && *u, "files: the folder's newer save came in; this device's is kept (%s)", u);
+        // (d) a file the game removes goes from the folder too
+        fflush(stdout); pid_t pid = fork();
+        if (!pid) {
+            setenv("DM_SAVE", S, 1); setenv("DM_SAVE_SYNC", F, 1); unsetenv("DM_SAVE_SYNC_CHOICE");
+            int bad = h_fs_MountSave("save", NULL) != RES_OK;
+            bad += h_fs_DeleteFile("save:/slot_01/progress.sav") != RES_OK; bad += h_fs_Commit("save") != RES_OK;
+            bad += save_sync_flush(10000) != 1;
+            fflush(stdout); _exit(bad);
+        }
+        int wst; waitpid(pid, &wst, 0);
+        snprintf(p, sizeof p, "%s/slot_01/progress.sav", F); snprintf(q, sizeof q, "%s/save.dmsync", F);
+        CHECK(WIFEXITED(wst) && !WEXITSTATUS(wst) && !exists(p) && exists(q), "files: a removed file goes from the folder; save.dmsync stays");
+        // (e) Syncthing writing the folder: not read, nothing sent; the game plays this device's
+        snprintf(p, sizeof p, "%s/.syncthing.option.sav.tmp", F); put(p, "partial");
+        CHECK(session(S, F, "option.sav", "mine") == NOT_SENT, "files: a folder Syncthing is writing is not read, and nothing is sent");
+        snprintf(q, sizeof q, "%s/option.sav", F);
+        CHECK(same(q, "opt-peanuts"), "files: the folder is untouched");
+        unlink(p);
+        CHECK(session(S, F, NULL, NULL) == 0, "files: once Syncthing is done, this device's save goes out");
+        CHECK(same(q, "mine"), "files: the folder has it");
+        // (f) both changed, no choice: neither is replaced, even with no front end that asks; the player's choice of the folder's brings it in
+        CHECK(session(S, NULL, "option.sav", "offline-play") == 0, "files: played with sync off");
+        put(q, "other-device"); set_mtime(q, 1900000000);
+        CHECK(session(S, F, NULL, NULL) == NOT_SENT, "files: both changed and no choice: nothing sent");
+        snprintf(p, sizeof p, "%s/option.sav", S);
+        CHECK(same(p, "offline-play") && same(q, "other-device"), "files: neither replaced the other");
+        CHECK(!save_sync_report(S, DM_GAME_ID, F, 5000, line, sizeof line) && strstr(line, "conflict=1") && strstr(line, "cloud=1"), "files: the report asks (%s)", line);
+        char ch[64]; const char *c = strstr(line, "chash="); snprintf(ch, sizeof ch, "cloud:%.*s", SS_HASH, c ? c + 6 : "");
+        CHECK(run(S, F, NULL, NULL, ch, NULL, READABLE) == 0 && same(p, "other-device"), "files: the player's choice of the folder's save brings it in");
+        // (g) a copy into the folder that stops part way: the next start sends this device's again, with no question
+        snprintf(u, sizeof u, "%s/slot_00", F); chmod(u, 0555);
+        CHECK(session(S, F, "slot_00/progress.sav", "p2") == NOT_SENT, "files: a copy that cannot finish is not in step");
+        snprintf(p, sizeof p, "%s.mirror", S); CHECK(exists(p), "files: the mirror journal stays");
+        chmod(u, 0755);
+        CHECK(!save_sync_report(S, DM_GAME_ID, F, 5000, line, sizeof line) && strstr(line, "conflict=0"), "files: no question about a half-written folder (%s)", line);
+        CHECK(session(S, F, NULL, NULL) == 0, "files: the next start finishes it");
+        snprintf(q, sizeof q, "%s/slot_00/progress.sav", F);
+        CHECK(same(q, "p2") && !exists(p), "files: the folder has the save, and the journal is gone");
+        // (h) a second device with a save of its own meets the folder: it asks, nothing is replaced
+        mkd(S2);
+        CHECK(session(S2, NULL, "option.sav", "dev2") == 0, "files: a second device's own save");
+        CHECK(session(S2, F, NULL, NULL) == NOT_SENT, "files: its first sync with a save on both sides sends nothing");
+        snprintf(p, sizeof p, "%s/option.sav", S2); snprintf(q, sizeof q, "%s/option.sav", F);
+        CHECK(same(p, "dev2") && same(q, "other-device"), "files: neither replaced");
+        unsetenv("DM_SAVE_SYNC_FILES");
+    }
+
     printf("== save sync: %d checks, %d failed ==\n", checks, fails);
     if (!fails) rm_tree(root);
     return fails != 0;
