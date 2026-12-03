@@ -73,10 +73,12 @@ struct SaveSyncReport {
 
     /// `here`: "iPhone" or "Mac"
     func localLabel(here: String) -> String { "This \(here)'s: \(Self.when(localSaved)), \(Self.size(localSize))" }
-    var cloudLabel: String { "The \(cloudDeviceKind)'s in iCloud: \(Self.when(cloudSaved)), \(Self.size(cloudSize))" }
+    /// A plain save folder's (DM_SAVE_SYNC_FILES: save_sync.c names its device "save folder")
+    var fromFolder: Bool { cloudDevice == "save_folder" }
+    var cloudLabel: String { fromFolder ? "The save folder's: \(Self.when(cloudSaved)), \(Self.size(cloudSize))" : "The \(cloudDeviceKind)'s in iCloud: \(Self.when(cloudSaved)), \(Self.size(cloudSize))" }
     static let chooseTitle = "Which save do you want to play?"
     func chooseMessage(here: String) -> String {
-        "Both this \(here)'s save and the one in iCloud changed since they were last the same. The newer one is not always the one with more progress: "
+        "Both this \(here)'s save and the one in \(fromFolder ? "the save folder" : "iCloud") changed since they were last the same (or have never been compared). The newer one is not always the one with more progress: "
             + "a new game saved a minute later is newer. The one you don't pick is kept in the save's backups folder."
     }
     static let missingTitle = "No cloud save found"
