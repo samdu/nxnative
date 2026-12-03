@@ -431,20 +431,21 @@ def stub(ctx):
     start = here(); emit(ADRP(16, here(), FS_STATE_OFF))
     for w in (0xbd400200,   # ldr s0,[x16]           target fps
               0x1e202008,   # fcmp s0,#0.0
-              0x54000640,   # b.eq off (+50)        target 0: original path
-              0xb9402202,   # ldr w2,[x16,#0x20]     step in vsyncs
-              0x340001a2,   # cbz w2,elapsed (+13)   not decided yet: by the measured frame time
-              0x1e230041,   # ucvtf s1,w2
-              0x1e27d003,   # fmov s3,#30.0
-              0x1e211872,   # fdiv s18,s3,s1
-              0x1e322a52,   # fadd s18,s18,s18       fps = 60 / step
-              0xbd002412,   # str s18,[x0,#0x24]     float fps
+              0x54000660,   # b.eq off (+51)        target 0: original path
+              0xb9402202,   # ldr w2,[x16,#0x20]     step in the unit below
+              0x340001c2,   # cbz w2,elapsed (+14)   not decided yet: by the measured frame time
+              0xb9403a05,   # ldr w5,[x16,#0x38]     the step's ticks a second (120, FRAME_STEP_120; 0 = vsyncs of 1/60 s)
+              0x35000045,   # cbnz w5,+8
               0x52800785,   # mov w5,#60
+              0x1e230041,   # ucvtf s1,w2
+              0x1e2300a3,   # ucvtf s3,w5
+              0x1e211872,   # fdiv s18,s3,s1         fps = unit / step (40 at 3 ticks of 1/120 s)
+              0xbd002412,   # str s18,[x0,#0x24]     float fps
               0x1ac208a5,   # udiv w5,w5,w2
               0xb9005005,   # str w5,[x0,#0x50]      integer fps
               0xf9401a04,   # ldr x4,[x16,#0x30]
               0x8b224084,   # add x4,x4,w2,uxtw
-              0xf9001a04):  # str x4,[x16,#0x30]     vsyncs stepped
+              0xf9001a04):  # str x4,[x16,#0x30]     units stepped
         emit(w)
     emit(B(here(), step + epilogue_off))                                # the original epilogue
     for w in (0xf9406c22,   # elapsed: ldr x2,[x1,#0xd8]  last frame time in 19.2 MHz ticks
@@ -484,7 +485,8 @@ def stub(ctx):
         emit(w)
     emit(B(here(), step + epilogue_off))                                # the original epilogue
     emit(0x39416009); emit(B(here(), step + step_off + 4))              # off: ldrb w9,[x0,#0x58]; back
-    fs_put(step + step_off, [B(step + step_off, start)], 'frame step from the host in whole vsyncs, by elapsed time until it has decided one (state page target fps; 0 = original interval logic)')
+    fs_put(step + step_off, [B(step + step_off, start)], 'frame step from the host in its unit (state +0x38: 120 = ticks of 1/120 s, else vsyncs of 1/60 s), by elapsed time until it has decided one (state page target fps; 0 = original interval logic)')
+    ctx.capabilities.add('FRAME_STEP_120')   # takes its step in ticks of 1/120 s: the loader writes 120 at +0x38, and 40 fps (3 ticks) is offered
     # the two readers of the integer fps: float fps when on; the scvtf a few instructions later moves into the stub (s0 is not touched in between)
     r1_off, r1_cvt, r1 = f['read1']
     r2_off, r2_cvt, r2 = f['read2']
