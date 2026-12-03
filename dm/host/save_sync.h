@@ -10,6 +10,15 @@
 // with one, the chosen save wins. Without DM_SAVE_SYNC_CHOICE the newer one wins. Only the start decides: a send replaces a cloud save only when it is no save, the
 // one last synced, damaged, or the one the start chose against. A cloud that changed since (or that the start could not read) waits for the next start.
 // Every save this replaces, here or in the cloud, is kept first in <DM_SAVE>-backups/<date> <side>; the newest 10 of each side stay.
+// DM_SAVE_SYNC_FILES=1 (the iPhone launcher's "Plain save folder"): the folder is the save itself as plain files, as Horizon, Eden and a synced folder (Syncthing) keep it, not a
+// packed file: <folder> when it is named after the title ID, else <folder>/<title ID>. The account save only (no _device folder, no .size records, no guest names: neither
+// side's hash sees them, and a pull leaves this device's in place). Its state is <DM_SAVE>.folder-sync, so the first start with it compares as a first sync and, both
+// sides having a save, asks the player (or, with no front end to ask, plays this device's and sends nothing). A send mirrors the save into the folder file by file
+// (save_sync.c, store_folder): each file written under a Syncthing temporary name (.syncthing.<name>.nxnative-<pid>.tmp, which Syncthing never syncs) and renamed
+// over its own, files the save no longer has removed last, only after the folder was found unchanged since it was read. A folder cannot be swapped whole, so
+// <DM_SAVE>.mirror marks a mirror in progress: after a kill, the folder (part old, part new) counts as the one last synced and this device's save goes out again.
+// A folder Syncthing is writing (a recent .syncthing.* file) or one iCloud has not downloaded (.<name>.icloud) cannot be read now. Ignored there, and never removed:
+// dot files (.stfolder, .stignore, .DS_Store), ~syncthing~*, *.sync-conflict-*, and save.dmsync* at its top.
 // With sync on or off (unless DM_SAVE_BACKUPS=0), the first save mount also stages and atomically publishes a clone of the save the game starts from in
 // <DM_SAVE>-backups/<date> start when its hash differs from the newest start copy's (checked via <backup>/.hash without re-hashing the backup); the newest
 // 10 stay within a 256 MiB logical byte budget (always keeping at least the newest 1), and on iOS <DM_SAVE>-backups is excluded from device backups.
@@ -87,6 +96,7 @@ typedef struct {
     uint64_t dev, ino;
     int64_t size;
     int64_t mtime_sec, mtime_nsec;
+    char hash[SS_HASH + 1];   // a plain save folder (DM_SAVE_SYNC_FILES): what it held when read, the hash of its files ("" for none); dev..mtime are unused
 } ss_cloud_id;
 
 enum { SS_STORE_ERR = -1, SS_STORE_STALE = 0, SS_STORE_OK = 1 };
