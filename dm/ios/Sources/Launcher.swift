@@ -16,19 +16,23 @@ private func info(_ key: String) -> Any? { Bundle.main.object(forInfoDictionaryK
 private struct CloudSavesSection: View {
     let checking: Bool
     let folder: String
+    let files: Bool   // a plain save folder (dm_store_plain_save_folder)
     let note: String
     let choose: () -> Void
+    let chooseFiles: () -> Void
     let clear: () -> Void
 
     var body: some View {
         Section {
             HStack {
-                Text("Cloud saves")
+                Text(files && !folder.isEmpty ? "Save folder" : "Cloud saves")
                 Spacer()
                 Text(folder.isEmpty ? "Off" : (folder as NSString).lastPathComponent)
                     .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
-            Button(folder.isEmpty ? "Choose a folder in iCloud Drive…" : "Choose a different folder…", action: choose)
+            Button(folder.isEmpty || files ? "Choose a folder in iCloud Drive…" : "Choose a different folder…", action: choose)
+                .disabled(checking)
+            Button(folder.isEmpty || !files ? "Choose a plain save folder…" : "Choose a different save folder…", action: chooseFiles)
                 .disabled(checking)
             if !folder.isEmpty {
                 Button("Turn off cloud saves", role: .destructive, action: clear)
@@ -36,7 +40,7 @@ private struct CloudSavesSection: View {
             }
         } footer: {
             Text(note.isEmpty
-                 ? "Choose a folder in iCloud Drive, and the same one in the Mac app's Cloud saves. The save comes in when the game starts and goes out after each save; a save that is replaced is kept in save-backups."
+                 ? "Choose a folder in iCloud Drive, and the same one in the Mac app's Cloud saves. The save comes in when the game starts and goes out after each save; a save that is replaced is kept in save-backups.\n\nOr choose a plain save folder: the game's save as plain files, as a Switch, Eden or a synced folder (Syncthing) keeps it — the title ID folder, or the one above it. The game reads it at the start and writes it after each save."
                  : note)
         }
     }
@@ -51,7 +55,9 @@ private struct LauncherView: View {
     @State private var report: SaveSyncReport?
     @State private var asking: SaveSyncReport.Step?
     @State private var pickingCloudFolder = false
+    @State private var pickingFiles = false   // the pick is for a plain save folder
     @State private var cloudFolder = ""
+    @State private var cloudFiles = false
     @State private var cloudNote = ""
 
     var body: some View {
@@ -76,7 +82,7 @@ private struct LauncherView: View {
         .fileImporter(isPresented: $pickingCloudFolder, allowedContentTypes: [.folder]) { result in
             switch result {
             case .success(let url):
-                if dm_store_cloud_saves(url) {
+                if pickingFiles ? dm_store_plain_save_folder(url) : dm_store_cloud_saves(url) {
                     cloudNote = "Saved. The game uses this folder when you press Play."
                     refreshCloudSaves()
                 } else {
@@ -122,6 +128,7 @@ private struct LauncherView: View {
     private func refreshCloudSaves() {
         var stale: ObjCBool = false
         cloudFolder = dm_cloud_saves_path(&stale) ?? ""
+        cloudFiles = dm_cloud_saves_files()
         if stale.boolValue && cloudFolder.isEmpty {
             cloudNote = "The folder you chose before is no longer readable. Please choose it again."
         }
@@ -162,8 +169,10 @@ private struct LauncherView: View {
             CloudSavesSection(
                 checking: checking,
                 folder: cloudFolder,
+                files: cloudFiles,
                 note: cloudNote,
-                choose: { pickingCloudFolder = true },
+                choose: { pickingFiles = false; pickingCloudFolder = true },
+                chooseFiles: { pickingFiles = true; pickingCloudFolder = true },
                 clear: { dm_clear_cloud_saves(); refreshCloudSaves(); cloudNote = "" }
             )
             if PrewarmManifestUpdate.available || PrewarmUpload.available {
