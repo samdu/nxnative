@@ -23,6 +23,7 @@
 #include "account_users.h"
 #include "dm_lan_peers.h"
 #import "CloudSaves.h"
+#import "ModsFolder.h"
 
 void dm_gamepad_active(void);
 void dm_gamepad_inactive(void);
@@ -176,6 +177,7 @@ static void launcher_done(void) { [g_root startGame]; }
         dm_lan_apply_saved_peers();
         dm_lan_discovery_start();   // A prompt still on screen does not hold the game or clear the player's choice.
     }
+    dm_mods_env();   // the launcher's mods folder into DM_ROMFS_OVERLAY, before the game mounts its RomFS (ModsFolder.m)
     dm_cloud_saves_env();   // DM_SAVE_SYNC from the launcher's Cloud saves pick, before the game's first save mount reads it (CloudSaves.m, save_sync.h)
     if (!getenv("DM_USER")) {   // saved account.user applies on DM_LAUNCHER=0 / multi-program launches too
         NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:@"account.user"];
