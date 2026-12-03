@@ -21,6 +21,7 @@ static inline const char *parent(const char *p) { return *(const char *const *)(
 // whole or halves, have them zero): it is then taken as moved and stays in the band
 static inline u32 bits(float y) { u32 b; __builtin_memcpy(&b, &y, 4); return b; }
 static inline int carries(const char *p) { return (bits(f(p, 0x8c)) & 0x3ff) == 0x2a5; }
+static inline int stretched(const float *g) { return (bits(g[5]) & 0x3ff) == 0x2a5; }
 static inline float tagged(float y) { u32 b = (bits(y) & ~0x3ffu) | 0x2a5; float t; __builtin_memcpy(&t, &b, 4); return t; }
 
 #ifdef DUO_DEBUG
@@ -47,7 +48,9 @@ void duo_calc(char *pane, const float *st) {
     // a full-screen background (as wide as the screen, centred, at least 810 tall), or a piece as tall as the 16:9 space at any width (the pause menu's side frames,
     // P_FrameLCore_00 228 x 1080 at x -960; the map's layer tab, P_TabBase_00 300 x 1080): stretched to the taller screen
     if (fab(g[7]) < 60 && gh <= st[6] * u && ((gw >= st[4] * u && fab(g[3]) < 60 && gh >= 810) || gh >= 1076)) {
-        if (leaf && g[5] != 0) { float k = gh < 1080 ? (gh + 2 * d) / gh : st[1]; g[4] *= k; g[5] *= k; g[6] *= k; g[7] *= k; }
+        // once per computation, as a move: the y scale's low bits carry the same tag. A Capture pane (flags +0x58 bit 6, its matrix kept) is reached again without
+        // one, and was stretched each time until it passed the tallest (the ability wheel's C_CaptureBG_00 at k cubed)
+        if (leaf && g[5] != 0 && !stretched(g)) { float k = gh < 1080 ? (gh + 2 * d) / gh : st[1]; g[4] *= k; g[5] = tagged(g[5] * k); g[6] *= k; g[7] *= k; }
         REC(1);
         return;
     }
@@ -69,6 +72,14 @@ void duo_calc(char *pane, const float *st) {
         float inner = st[3] > 100 ? st[3] * u : 240;
         if (fab(ty) < inner || fab(g[3]) < 500) { REC(3); return; }
         for (const char *a = p; parent(a); a = parent(a)) if (fab(f(a, 0x8c)) >= 60 || f(a, 0x50) > 200 || f(a, 0x54) > 200) { REC(9); return; }
+        // nor a row of a list that reaches inside the inner distance: a sibling of the same size nearer the middle (not moved, so its matrix holds its own place)
+        // keeps the whole list in the band. The rows decide alone otherwise, and a talk's choices split (Hestu's four, on the right at 672: the two from -276 down
+        // moved 132 away from the two above; iPhone Duo). Children: list head +0x20, each child's link at +8 (next +0x10)
+        int n = 0;
+        for (const char *l = *(const char *const *)(p + 0x28); l != p + 0x20 && n < 64; l = *(const char *const *)(l + 8), n++) {
+            const char *s = l - 8;
+            if (s != pane && f(s, 0x50) == f(pane, 0x50) && f(s, 0x54) == f(pane, 0x54) && fab(f(s, 0x8c)) < inner) { REC(11); return; }
+        }
     }
     // a pane whose matrix still holds the shift it was given: reached again without a recomputation (flags +0x58 bit 6 jump to the inline path's hook past the
     // calculation), it is not moved twice
