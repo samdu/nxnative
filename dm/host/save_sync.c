@@ -184,11 +184,29 @@ static void upper_title(const char *title, char *out, size_t n) {   // one spell
     out[i] = 0;
 }
 
+// ---------- a plain save folder (DM_SAVE_SYNC_FILES, save_sync.h) ----------
+static int files_mode(void) { const char *v = getenv("DM_SAVE_SYNC_FILES"); return v && *v && strcmp(v, "0"); }
+#define OWN_TMP ".nxnative-"   // in this file's temporary names in a plain save folder: .syncthing.<name>.nxnative-<pid>-<n>.tmp
+// Not part of the save in a plain save folder, and never removed from it: dot files (.stfolder, .stignore, .DS_Store, Syncthing's and this file's temporaries,
+// iCloud's placeholders), Windows Syncthing's temporaries, Syncthing's conflict copies, and a packed cloud save at the top
+static int folder_ignored(const char *name, int top) {
+    return name[0] == '.' || !strncmp(name, "~syncthing~", 11) || strstr(name, ".sync-conflict-") || (top && !strncmp(name, "save.dmsync", 11));
+}
+// A folder that is being written or is not all here: a temporary of Syncthing's from the last 10 minutes (one older is a transfer it gave up on), or an iCloud placeholder
+static int folder_busy(const char *dir, const char *name) {
+    size_t n = strlen(name); struct stat st; char p[PATH_MAX];
+    if (name[0] == '.' && n > 7 && !strcmp(name + n - 7, ".icloud")) return 1;
+    if (strncmp(name, ".syncthing.", 11) && strncmp(name, "~syncthing~", 11)) return 0;
+    if (strstr(name, OWN_TMP)) return 0;
+    return snprintf(p, sizeof p, "%s/%s", dir, name) < (int)sizeof p && !lstat(p, &st) && time(NULL) - st.st_mtimespec.tv_sec < 600;
+}
+
 // ---------- packing ----------
-typedef struct { CC_SHA256_CTX sha; FILE *out; ss_meta *m; uint32_t entries; uint8_t buf[CHUNK]; } packer;
+// files: the hash domain of a plain save folder (the account save, no guest names); raw: `save` is such a folder itself (its ignored names left out)
+typedef struct { CC_SHA256_CTX sha; FILE *out; ss_meta *m; uint32_t entries; int files, raw; uint8_t buf[CHUNK]; } packer;
 
 static int pack_entry(packer *k, const char *abs, const char *rel, const struct stat *st) {
-    char guest[1024]; ssize_t gl = getxattr(abs, GUEST_NAME, guest, sizeof guest, 0, XATTR_NOFOLLOW);
+    char guest[1024]; ssize_t gl = k->files ? 0 : getxattr(abs, GUEST_NAME, guest, sizeof guest, 0, XATTR_NOFOLLOW);
     if (gl < 0) {
         if (errno != ENOATTR) return -1;
         gl = 0;   // ENOATTR: the host name is the guest's
@@ -225,6 +243,8 @@ static int walk(const char *abs, const char *rel, packer *k) {
     int r = 0;
     for (size_t i = 0; i < n && !r; i++) {
         if (!strcmp(v[i], ".DS_Store")) continue;
+        if (k->raw && folder_busy(abs, v[i])) { errno = EAGAIN; r = -1; break; }
+        if (k->raw && folder_ignored(v[i], !strchr(rel, '/'))) continue;
         char a[PATH_MAX], p[PATH_MAX]; struct stat st;
         if (snprintf(a, sizeof a, "%s/%s", abs, v[i]) >= (int)sizeof a || snprintf(p, sizeof p, "%s/%s", rel, v[i]) >= (int)sizeof p || lstat(a, &st)) r = -1;
         else if (S_ISDIR(st.st_mode)) { if (!(r = pack_entry(k, a, p, &st))) r = walk(a, p, k); }
@@ -250,12 +270,12 @@ static int pack_size_entry(packer *k, const char *rel, const char *payload, size
 
 static int pack_save_n(const char *save, int nfolders, packer *k) {
     CC_SHA256_Init(&k->sha);
-    for (int i = 0; i < nfolders; i++) {
+    for (int i = 0; i < (k->files ? 1 : nfolders); i++) {
         char dir[PATH_MAX]; folder_path(save, i, dir, sizeof dir);
         int h = has_entries(dir);
         if (h < 0 || (h && walk(dir, FOLDERS[i], k))) return -1;
     }
-    if (k->m->files) {
+    if (k->m->files && !k->files) {
         for (int i = 0; i < nfolders; i++) {
             char sp[PATH_MAX], canon[64]; size_t len = 0; int64_t mt = 0;
             if (size_file_path(save, i, sp, sizeof sp)) return -1;
@@ -271,7 +291,7 @@ static int pack_save_n(const char *save, int nfolders, packer *k) {
 static int ss_scan_n(const char *save, int nfolders, ss_meta *m) {
     memset(m, 0, sizeof *m);
     packer *k = calloc(1, sizeof *k); if (!k) return -1;
-    k->m = m; int r = pack_save_n(save, nfolders, k), err = r ? errno : 0;
+    k->m = m; k->files = files_mode(); int r = pack_save_n(save, nfolders, k), err = r ? errno : 0;
     free(k);
     if (r) errno = err;
     return r;
@@ -279,11 +299,12 @@ static int ss_scan_n(const char *save, int nfolders, ss_meta *m) {
 
 int ss_scan(const char *save, ss_meta *m) { return ss_scan_n(save, 2, m); }
 
-static int ss_pack_n(const char *save, const char *title, const char *out, int nfolders, ss_meta *m) {
+static int pack_as(const char *save, const char *title, const char *out, int nfolders, ss_meta *m, int raw) {
     memset(m, 0, sizeof *m);
-    upper_title(title, m->title, sizeof m->title); device_name(m->device, sizeof m->device);
+    upper_title(title, m->title, sizeof m->title);
+    if (raw) snprintf(m->device, sizeof m->device, "save folder"); else device_name(m->device, sizeof m->device);
     packer *k = calloc(1, sizeof *k); if (!k) return -1;
-    k->m = m; int r = -1, err = 0;
+    k->m = m; k->files = raw || files_mode(); k->raw = raw; int r = -1, err = 0;
     uint8_t hdr[HDR] = {0}; uint32_t version = 1;
     if (!(k->out = fopen(out, "wb")) || fwrite(hdr, 1, HDR, k->out) != HDR || pack_save_n(save, nfolders, k) || fwrite(END, 1, sizeof END, k->out) != sizeof END) { err = errno; goto done; }
     memcpy(hdr, MAGIC, 8); memcpy(hdr + 8, &version, 4); memcpy(hdr + 12, &k->entries, 4); memcpy(hdr + 16, m->hash, strlen(m->hash));
@@ -293,6 +314,17 @@ static int ss_pack_n(const char *save, const char *title, const char *out, int n
 done:
     if (k->out && fclose(k->out)) { if (!err) err = errno; r = -1; }
     if (r) unlink(out);
+    free(k);
+    if (r) errno = err;
+    return r;
+}
+static int ss_pack_n(const char *save, const char *title, const char *out, int nfolders, ss_meta *m) { return pack_as(save, title, out, nfolders, m, 0); }
+// A plain save folder's files as a packed save (out: NULL scans only), in the hash domain of DM_SAVE_SYNC_FILES. errno EAGAIN: being written (folder_busy)
+static int pack_folder(const char *dir, const char *title, const char *out, ss_meta *m) {
+    if (out) return pack_as(dir, title, out, 1, m, 1);
+    memset(m, 0, sizeof *m);
+    packer *k = calloc(1, sizeof *k); if (!k) return -1;
+    k->m = m; k->files = k->raw = 1; int r = pack_save_n(dir, 1, k), err = r ? errno : 0;
     free(k);
     if (r) errno = err;
     return r;
@@ -456,7 +488,7 @@ static choice_kind read_choice(char *hash) {
 // ---------- the sync state, backups, the cloud's file ----------
 static void read_base(const char *save, char *out) {   // <save>.sync: the hash of the save last known to be the same here and in the cloud ("" for none)
     char p[PATH_MAX], ln[128]; out[0] = 0;
-    snprintf(p, sizeof p, "%s.sync", save);
+    snprintf(p, sizeof p, files_mode() ? "%s.folder-sync" : "%s.sync", save);   // a plain save folder keeps its own: a packed file's base says nothing about it
     FILE *f = fopen(p, "r"); if (!f) return;
     while (fgets(ln, sizeof ln, f)) if (!strncmp(ln, "base\t", 5) && strspn(ln + 5, "0123456789abcdef") == SS_HASH) { memcpy(out, ln + 5, SS_HASH); out[SS_HASH] = 0; }
     fclose(f);
@@ -464,7 +496,7 @@ static void read_base(const char *save, char *out) {   // <save>.sync: the hash 
 
 static void write_base(const char *save, const char *hash) {   // written beside it and renamed over it: a cut-off write must not read as another base
     char p[PATH_MAX], t[PATH_MAX + 8];
-    snprintf(p, sizeof p, "%s.sync", save); snprintf(t, sizeof t, "%s.tmp", p);
+    snprintf(p, sizeof p, files_mode() ? "%s.folder-sync" : "%s.sync", save); snprintf(t, sizeof t, "%s.tmp", p);
     FILE *f = fopen(t, "w");
     int err = f ? 0 : errno;
     if (f) {
@@ -791,10 +823,11 @@ static void keep_start_copy_n(const char *save, int nfolders, const ss_meta *kno
     BLOG("the save as the game starts from it (%d files) is kept in %s", now->files, made);
 }
 
-// A DM_SAVE_SYNC value → <folder>/<title ID>/save.dmsync (user 0) or save_user<N>.dmsync (users 1..7); 0 when sync is off
+// A DM_SAVE_SYNC value → <folder>/<title ID>/save.dmsync (user 0) or save_user<N>.dmsync (users 1..7); 0 when sync is off.
+// A plain save folder (DM_SAVE_SYNC_FILES) is <folder>/<title ID> itself and holds one user's save: user 0's, so other users are off in that mode
 static int cloud_path_user(const char *v, const char *title, int user, char *out, size_t n) {
     char dir[PATH_MAX], id[24], fname[32];
-    if (!v || !*v || !strcmp(v, "0") || user < 0 || user >= SS_USERS) return 0;
+    if (!v || !*v || !strcmp(v, "0") || user < 0 || user >= SS_USERS || (user && files_mode())) return 0;
     if (!strcmp(v, "icloud")) {
 #if TARGET_OS_OSX
         const char *home = getenv("HOME"); char drive[PATH_MAX]; struct stat st;
@@ -817,17 +850,34 @@ static int cloud_path_user(const char *v, const char *title, int user, char *out
     else snprintf(fname, sizeof fname, "save_user%d.dmsync", user + 1);
     // The game's own folder chosen instead of the one above it (a picker shows <folder>/<title ID> once another device has synced): taken as it is, not given a second <title ID>
     const char *last = strrchr(dir, '/');
-    if (!strcasecmp(last ? last + 1 : dir, id)) return snprintf(out, n, "%s/%s", dir, fname) < (int)n;
-    return snprintf(out, n, "%s/%s/%s", dir, id, fname) < (int)n;
+    if (files_mode()) fname[0] = 0;
+    if (!strcasecmp(last ? last + 1 : dir, id)) return snprintf(out, n, "%s%s%s", dir, *fname ? "/" : "", fname) < (int)n;
+    return snprintf(out, n, "%s/%s%s%s", dir, id, *fname ? "/" : "", fname) < (int)n;
 }
 static int cloud_file_user(const char *title, int user, char *out, size_t n) { return cloud_path_user(getenv("DM_SAVE_SYNC"), title, user, out, n); }
 
 // The platform's fetch, given at most `ms`: a download iCloud never finishes must not hold the game at its first save mount. One that comes too late is dropped.
 // Each fetch writes a file of its own (part: <local>.<pid>-<n>.part), renamed to `local` only by the caller that still waits for it: a fetch that came too late
 // removes its own file and nothing else, so it never writes over or removes what a later attempt fetched to the same `local` (the sender's out/cloud.dmsync)
-typedef struct { pthread_mutex_t mu; pthread_cond_t cv; int done, abandoned, result, want_id; ss_cloud_id id; char cloud[PATH_MAX], part[PATH_MAX + 32]; } fetch_job;
+// A plain save folder's fetch: its files packed into `local` as the cloud's file would be (1), or none there (0), or -1 (errno EAGAIN: being written, folder_busy).
+// id: the hash of what it held, which store_folder checks before it writes
+static int fetch_folder(const char *folder, const char *title, const char *local, ss_cloud_id *id) {
+    ss_meta m; struct stat st;
+    if (id) memset(id, 0, sizeof *id);
+    if (lstat(folder, &st)) return errno == ENOENT ? 0 : -1;
+    if (!S_ISDIR(st.st_mode)) { errno = ENOTDIR; return -1; }
+    if (pack_folder(folder, title, local, &m)) {
+        if (errno == EAGAIN) SLOG("the save folder %s is being written (a recent Syncthing temporary file, or an iCloud placeholder): not read now", folder);
+        return -1;
+    }
+    if (!m.files) { unlink(local); return 0; }
+    if (id) { id->present = 1; snprintf(id->hash, sizeof id->hash, "%s", m.hash); }
+    return 1;
+}
+
+typedef struct { pthread_mutex_t mu; pthread_cond_t cv; int done, abandoned, result, want_id, files; ss_cloud_id id; char cloud[PATH_MAX], part[PATH_MAX + 32], title[24]; } fetch_job;
 static void *fetch_thread(void *p) {
-    fetch_job *j = p; int r = front_save_sync_fetch(j->cloud, j->part, j->want_id ? &j->id : NULL);
+    fetch_job *j = p; int r = j->files ? fetch_folder(j->cloud, j->title, j->part, j->want_id ? &j->id : NULL) : front_save_sync_fetch(j->cloud, j->part, j->want_id ? &j->id : NULL);
     pthread_mutex_lock(&j->mu); j->done = 1; j->result = r; int late = j->abandoned; pthread_cond_signal(&j->cv); pthread_mutex_unlock(&j->mu);
     if (late) { unlink(j->part); pthread_mutex_destroy(&j->mu); pthread_cond_destroy(&j->cv); free(j); }
     return NULL;
@@ -837,13 +887,13 @@ static void deadline(int ms, struct timespec *ts) {
     ts->tv_sec += ms / 1000; ts->tv_nsec += (long)(ms % 1000) * 1000000;
     if (ts->tv_nsec >= 1000000000) { ts->tv_sec++; ts->tv_nsec -= 1000000000; }
 }
-static int fetch_timed(const char *cloud, const char *local, int ms, ss_cloud_id *id) {   // front_save_sync_fetch's answer, or -1 at the time limit (or with no thread to wait on)
+static int fetch_titled(const char *cloud, const char *title, const char *local, int ms, ss_cloud_id *id) {   // front_save_sync_fetch's answer, or -1 at the time limit (or with no thread to wait on)
     static _Atomic unsigned seq;
     if (id) memset(id, 0, sizeof *id);
     fetch_job *j = calloc(1, sizeof *j); pthread_t t;
     if (!j) return -1;
     pthread_mutex_init(&j->mu, NULL); pthread_cond_init(&j->cv, NULL);
-    j->want_id = id != NULL;
+    j->want_id = id != NULL; j->files = files_mode(); snprintf(j->title, sizeof j->title, "%s", title);
     snprintf(j->cloud, sizeof j->cloud, "%s", cloud); snprintf(j->part, sizeof j->part, "%s.%d-%u.part", local, (int)getpid(), atomic_fetch_add(&seq, 1));
     int e = pthread_create(&t, NULL, fetch_thread, j);
     if (e) { pthread_mutex_destroy(&j->mu); pthread_cond_destroy(&j->cv); free(j); SRED("no thread to fetch the cloud's save (error %d)", e); return -1; }   // not fetched on this thread: a download that never finishes would hold the game
@@ -862,6 +912,8 @@ static int fetch_timed(const char *cloud, const char *local, int ms, ss_cloud_id
     } else SLOG("the cloud's save did not come within %d s", ms / 1000);
     return r;
 }
+
+static int fetch_timed(const char *cloud, const char *local, int ms, ss_cloud_id *id) { return fetch_titled(cloud, "", local, ms, id); }   // a packed file names its own title
 
 // ---------- the two directions ----------
 // The pull's journal, <save>.pull: written and synced before the first of this device's folders moves, removed once the cloud's save is wholly in place (the commit
@@ -1000,12 +1052,13 @@ static int pull_n(const char *save, int nfolders, const char *bundle, ss_meta *r
     if (nfolders == 1 && !fresh[0] && !fresh_sz[0] && r->files > 0) {
         rm_tree(tmp); errno = EINVAL; return -1;
     }
-    int need_kept = 0;
-    for (int i = 0; i < nfolders; i++) if (j.had[i] == HAD_SAVE || j.had_size[i] == SIZE_PRESENT) need_kept = 1;
+    // A plain save folder brings the account save only: this device's device save and size records stay as they are (the journal names them in place, so recover leaves them)
+    int files = files_mode(), need_kept = 0;
+    for (int i = 0; i < nfolders; i++) if ((j.had[i] == HAD_SAVE && (!i || !files)) || (!files && j.had_size[i] == SIZE_PRESENT)) need_kept = 1;
     if (need_kept && backup_dir(save, "local", kept, kn)) { e = errno; kept[0] = 0; rm_tree(tmp); errno = e; return -1; }
     snprintf(j.kept, sizeof j.kept, "%s", kept);
     if (journal_write(save, &j)) { e = errno; if (*kept) rmdir(kept); kept[0] = 0; rm_tree(tmp); errno = e; return -1; }   // nothing of this device's has moved
-    for (int i = 0; i < nfolders; i++) {
+    for (int i = 0; i < (files ? 1 : nfolders); i++) {
         snprintf(old[i], sizeof old[i], "%s/%s", kept, FOLDERS[i]);
         if (j.had[i] == HAD_SAVE && fresh[i]) { if (rename(incoming[i], old[i]) || renamex_np(old[i], here[i], RENAME_SWAP)) { e = errno; goto undo; } }
         else if (j.had[i] == HAD_SAVE) { if (rename(here[i], old[i])) { e = errno; goto undo; } }
@@ -1013,7 +1066,7 @@ static int pull_n(const char *save, int nfolders, const char *bundle, ss_meta *r
             if (access(here[i], F_OK) ? rename(incoming[i], here[i]) : renamex_np(incoming[i], here[i], RENAME_SWAP)) { e = errno; goto undo; }
         }
     }
-    for (int i = 0; i < nfolders; i++) {
+    for (int i = 0; i < (files ? 0 : nfolders); i++) {
         if (*kept && snprintf(old_sz[i], sizeof old_sz[i], "%s/%s", kept, SIZE_FILES[i]) >= (int)sizeof old_sz[i]) { e = ENAMETOOLONG; goto undo; }
         if (j.had_size[i] == SIZE_PRESENT && fresh_sz[i]) {
             if (rename(incoming_sz[i], old_sz[i]) || renamex_np(old_sz[i], here_sz[i], RENAME_SWAP)) { e = errno; goto undo; }
@@ -1037,6 +1090,110 @@ undo:
 }
 static int pull(const char *save, const char *bundle, ss_meta *r, char *kept, size_t kn) { return pull_n(save, 2, bundle, r, kept, kn); }
 
+// ---------- a plain save folder: the mirror ----------
+// <save>.mirror: a mirror into the plain save folder in progress (save_sync.h). Written before the folder's first file changes, removed after its last
+static void mirror_path(const char *save, char *out, size_t n) { snprintf(out, n, "%s.mirror", save); }
+static int mirror_pending(const char *save) { char p[PATH_MAX]; mirror_path(save, p, sizeof p); return files_mode() && !access(p, F_OK); }
+static void mirror_done(const char *save) { char p[PATH_MAX]; mirror_path(save, p, sizeof p); unlink(p); }
+static int mirror_begin(const char *save) {
+    char p[PATH_MAX]; mirror_path(save, p, sizeof p);
+    int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644); if (fd < 0) return -1;
+    static const char note[] = "# save sync (dm/host/save_sync.c): a copy into the plain save folder in progress; the next start sends this device's save again\n";
+    int e = write_all(fd, note, sizeof note - 1) || fsync(fd) ? errno : 0;
+    if (close(fd) && !e) e = errno;
+    if (e) { unlink(p); errno = e; return -1; }
+    return 0;
+}
+// The same bytes: a file that needs no write (Syncthing would send a rewritten one again)
+static int same_file(const char *a, const char *b, const struct stat *sa) {
+    struct stat sb; if (lstat(b, &sb) || !S_ISREG(sb.st_mode) || sb.st_size != sa->st_size) return 0;
+    int fa = open(a, O_RDONLY), fb = open(b, O_RDONLY), same = fa >= 0 && fb >= 0;
+    static _Thread_local uint8_t x[CHUNK], y[CHUNK];
+    while (same) {
+        ssize_t na = read(fa, x, sizeof x), nb = read(fb, y, sizeof y);
+        if (na < 0 || nb < 0 || na != nb || memcmp(x, y, (size_t)na)) same = 0;
+        else if (!na) break;
+    }
+    if (fa >= 0) close(fa);
+    if (fb >= 0) close(fb);
+    return same;
+}
+// One file into the folder: written under a temporary name Syncthing never syncs, with the save's own date, synced, then renamed over its own
+static int put_file(const char *src, const struct stat *st, const char *dir, const char *name) {
+    static _Atomic unsigned seq;
+    char tmp[PATH_MAX], dst[PATH_MAX];
+    if (snprintf(tmp, sizeof tmp, "%s/.syncthing.%s" OWN_TMP "%d-%u.tmp", dir, name, (int)getpid(), atomic_fetch_add(&seq, 1)) >= (int)sizeof tmp ||
+        snprintf(dst, sizeof dst, "%s/%s", dir, name) >= (int)sizeof dst) { errno = ENAMETOOLONG; return -1; }
+    int in = open(src, O_RDONLY); if (in < 0) return -1;
+    int out = open(tmp, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (out < 0) { int e = errno; close(in); errno = e; return -1; }
+    int e = copy_fd(in, out) ? errno : 0;
+    struct timespec t[2] = {st->st_mtimespec, st->st_mtimespec};
+    if (!e && (futimens(out, t) || fsync(out))) e = errno;
+    close(in);
+    if (close(out) && !e) e = errno;
+    struct stat d;
+    if (!e && !lstat(dst, &d) && S_ISDIR(d.st_mode) && rm_tree(dst)) e = errno;   // a folder where the save has a file
+    if (!e && rename(tmp, dst)) e = errno;
+    if (e) { unlink(tmp); errno = e; return -1; }
+    return 0;
+}
+// The folder `dst` made the same as `src` (an unpacked save): changed files written first, then what the save no longer has removed. Ignored names stay, but this
+// file's own temporaries left by a kill go. *wrote counts the files written
+static int mirror_tree(const char *src, const char *dst, int top, int *wrote) {
+    char **v, **w; size_t n, m; int r = 0;
+    if (names_of(src, &v, &n)) return -1;
+    for (size_t i = 0; i < n && !r; i++) {
+        char a[PATH_MAX], b[PATH_MAX]; struct stat sa, sb;
+        if (snprintf(a, sizeof a, "%s/%s", src, v[i]) >= (int)sizeof a || snprintf(b, sizeof b, "%s/%s", dst, v[i]) >= (int)sizeof b || lstat(a, &sa)) { r = -1; break; }
+        if (S_ISDIR(sa.st_mode)) {
+            if (!lstat(b, &sb) && !S_ISDIR(sb.st_mode) && unlink(b)) r = -1;   // a file where the save has a folder
+            else if (mkdir(b, 0755) && errno != EEXIST) r = -1;
+            else r = mirror_tree(a, b, 0, wrote);
+        } else if (S_ISREG(sa.st_mode) && !same_file(a, b, &sa)) {
+            if (!(r = put_file(a, &sa, dst, v[i]))) ++*wrote;
+        }
+    }
+    int err = r ? errno : 0;
+    free_names(v, n);
+    if (r) { errno = err; return -1; }
+    if (names_of(dst, &w, &m)) return -1;
+    for (size_t i = 0; i < m && !r; i++) {
+        char a[PATH_MAX], b[PATH_MAX];
+        snprintf(b, sizeof b, "%s/%s", dst, w[i]);
+        if (w[i][0] == '.' && strstr(w[i], OWN_TMP)) { unlink(b); continue; }
+        if (folder_ignored(w[i], top)) continue;
+        if (snprintf(a, sizeof a, "%s/%s", src, w[i]) >= (int)sizeof a) { errno = ENAMETOOLONG; r = -1; break; }
+        if (access(a, F_OK) && errno == ENOENT && rm_tree(b)) r = -1;
+    }
+    err = r ? errno : 0;
+    free_names(w, m);
+    if (r) errno = err;
+    return r;
+}
+// The plain save folder's store: replaces its files with the packed save's, only while the folder still holds what was compared (expected->hash; "" for no save).
+// SS_STORE_OK / SS_STORE_STALE (the folder changed since: nothing written) / SS_STORE_ERR (errno; the folder may be part written: <save>.mirror stays)
+static int store_folder(const char *save, const char *bundle, const char *folder, const ss_cloud_id *expected) {
+    char stage[PATH_MAX], from[PATH_MAX]; ss_meta m, cur; int res = SS_STORE_ERR, err = 0, wrote = 0;
+    if (snprintf(stage, sizeof stage, "%s.files", bundle) >= (int)sizeof stage) { errno = ENAMETOOLONG; return SS_STORE_ERR; }
+    snprintf(from, sizeof from, "%s/%s", stage, FOLDERS[0]);
+    if (rm_tree(stage) || mkdirs(stage) || ss_read(bundle, stage, &m) != SS_READ_OK || mkdirs(from)) { err = errno ? errno : EIO; goto out; }
+    if (mkdirs(folder)) { err = errno; goto out; }
+    int fd = open(folder, O_RDONLY | O_DIRECTORY);
+    if (fd < 0) { err = errno; goto out; }
+    while (flock(fd, LOCK_EX) < 0) if (errno != EINTR) { err = errno; close(fd); goto out; }
+    if (pack_folder(folder, NULL, NULL, &cur)) err = errno;
+    else if (strcmp(cur.hash, expected->present ? expected->hash : "")) res = SS_STORE_STALE;
+    else if (mirror_begin(save)) err = errno;
+    else if (mirror_tree(from, folder, 1, &wrote)) { err = errno; SRED("copying into the save folder %s stopped (errno=%d) after %d file(s): the next send finishes it", folder, err, wrote); }
+    else { mirror_done(save); res = SS_STORE_OK; SLOG("the save folder %s: %d file(s) written", folder, wrote); }
+    close(fd);
+out:
+    rm_tree(stage);
+    if (res == SS_STORE_ERR) errno = err ? err : EIO;
+    return res;
+}
+
 // What this device committed goes to the cloud, unless the cloud already has it. It replaces only what it was compared against: no save, the save last synced
 // (<save>.sync), or a damaged file (kept first). A cloud save that changed since this device's last sync (another device sent it, or this device never synced) is
 // not replaced: the next start decides between the two (ss_decide: the newer one, or the player's choice when a front end asks).
@@ -1055,8 +1212,10 @@ static int send_save_user(const char *save, const char *title, const char *cloud
     if (dm_fs_snapshot_committed(save, snap)) { SRED("snapshotting %s failed (errno=%d): not sent", save, errno); goto done; }
     if (ss_pack_n(snap, title, packed, nfolders, &mine)) { SRED("packing %s failed (errno=%d)", save, errno); goto done; }
     read_base(save, base);
-    if (!mine.files || !strcmp(mine.hash, base)) { ok = 1; goto done; }   // no save yet, or the one already in step
-    if ((got = fetch_timed(cloud, theirs, FETCH_MS, &observed)) < 0) { SLOG("the cloud's save %s cannot be read now; sending later", cloud); goto done; }
+    int adopt = mirror_pending(save);   // a mirror that stopped part way: the folder is this device's own half-written copy, the one to replace
+    if (!mine.files || (!adopt && !strcmp(mine.hash, base))) { ok = 1; goto done; }   // no save yet, or the one already in step
+    if ((got = fetch_titled(cloud, title, theirs, FETCH_MS, &observed)) < 0) { SLOG("the cloud's save %s cannot be read now; sending later", cloud); goto done; }
+    if (adopt) snprintf(base, sizeof base, "%s", got > 0 ? observed.hash : "");
     if (!got && *base) {   // no save in the cloud, though this device synced one there: removed, or not listed yet (iCloud on a folder picked again); the next start decides
         static _Atomic unsigned gone_mask;
         if (!(atomic_fetch_or(&gone_mask, bit) & bit)) SLOG("not sent: the cloud has no save for this game, though this device synced one there (removed, or not listed yet); the next start decides");
@@ -1072,7 +1231,7 @@ static int send_save_user(const char *save, const char *title, const char *cloud
         SRED("not sent: the cloud's save %s is %s's, not %s's", cloud, other.title, title);
         goto done;
     }
-    else if (got && !strcmp(other.hash, mine.hash)) { write_base(save, mine.hash); ok = 1; goto done; }
+    else if (got && !strcmp(other.hash, mine.hash)) { write_base(save, mine.hash); if (adopt) mirror_done(save); ok = 1; goto done; }
     else if (got && other.files && strcmp(other.hash, base)) {
         static _Atomic unsigned told_mask;   // once per user per session: the sender comes here after every Commit
         when(other.saved, t, sizeof t);
@@ -1080,7 +1239,8 @@ static int send_save_user(const char *save, const char *title, const char *cloud
         goto done;
     }
     snprintf(dir, sizeof dir, "%s", cloud); *strrchr(dir, '/') = 0;
-    sr = mkdirs(dir) ? SS_STORE_ERR : front_save_sync_store(packed, cloud, &observed);
+    if (files_mode()) sr = store_folder(save, packed, cloud, &observed);
+    else sr = mkdirs(dir) ? SS_STORE_ERR : front_save_sync_store(packed, cloud, &observed);
     if (sr != SS_STORE_OK) {
         int err = errno;
         if (damaged) { unlink(raw); rmdir(kept); }
@@ -1305,13 +1465,19 @@ static int mount_once_user(const char *save, const char *title, int user, int al
     if (rm_tree(tmp) || mkdirs(tmp)) { SRED("cannot make %s (errno=%d): off", tmp, errno); keep_start_copy_n(save, nfolders, NULL); return 0; }   // rm_tree: what an earlier session left
     if (ss_scan_n(save, nfolders, &mine)) { SRED("this device's save %s cannot be read (errno=%d): off", save, errno); return 0; }
     read_base(save, base);
-    int got = fetch_timed(cloud, theirs, FETCH_MS, NULL), both = 0, failed = 0, damaged = 0, pulled = 0, want = 0, pr;
+    int got = fetch_titled(cloud, title, theirs, FETCH_MS, NULL), both = 0, failed = 0, damaged = 0, pulled = 0, want = 0, pr;
     int rr = got > 0 ? ss_read(theirs, NULL, &other) : SS_READ_OK;
     if (got > 0 && rr == SS_READ_UNAVAILABLE) { SRED("the cloud's save %s cannot be verified (errno=%d): not used", cloud, errno); got = -1; }
     else if (got > 0 && rr == SS_READ_MALFORMED) { SRED("the cloud's save %s is damaged: playing on with this device's, which replaces it (the damaged file is kept)", cloud); got = 0; damaged = 1; }
     else if (got > 0 && strcasecmp(other.title, title)) { SRED("the cloud's save %s is %s's, not %s's: not used", cloud, other.title, title); got = -1; }
     if (got < 0) { SLOG("playing on with this device's save; it is not sent until it has been compared with the cloud's"); failed = 1; }
-    ss_way way = got < 0 ? SS_KEEP : ss_decide(mine.hash, damaged ? "" : base, got ? other.hash : "", mine.saved, other.saved, choice != CH_NONE, &both);
+    if (got >= 0 && mirror_pending(save)) {   // a copy into the plain save folder stopped part way: what is there is this device's, half written, so it counts as the last sync
+        SLOG("a copy into the save folder did not finish: this device's save goes there again");
+        snprintf(base, sizeof base, "%s", got > 0 ? other.hash : ""); write_base(save, base);
+        if (got > 0 && !strcmp(other.hash, mine.hash)) mirror_done(save);
+    }
+    // A plain save folder is never replaced on a guess: both changed (a first sync included) waits for the player's choice, whether or not a front end asks
+    ss_way way = got < 0 ? SS_KEEP : ss_decide(mine.hash, damaged ? "" : base, got ? other.hash : "", mine.saved, other.saved, choice != CH_NONE || files_mode(), &both);
     // The player's choice, for the save it was made on (the cloud's may have changed between the check and this mount)
     const char *now = got > 0 && other.files ? other.hash : "none";
     if ((choice == CH_CLOUD || choice == CH_LOCAL) && got >= 0 && way != SS_KEEP) {
@@ -1403,7 +1569,7 @@ int save_sync_report_user(const char *save, const char *title, const char *folde
         snprintf(tmp, sizeof tmp, "%s.sync-tmp", dd);
         snprintf(theirs, sizeof theirs, "%s/report-%d-%d.dmsync", tmp, (int)getpid(), atomic_fetch_add(&seq, 1));
         if (!mkdirs(tmp)) {
-            got = fetch_timed(cloud, theirs, wait_ms > 0 ? wait_ms : FETCH_MS, NULL);
+            got = fetch_titled(cloud, title, theirs, wait_ms > 0 ? wait_ms : FETCH_MS, NULL);
             if (got > 0) {
                 int rr = ss_read(theirs, NULL, &other);
                 if (rr == SS_READ_UNAVAILABLE) { SRED("the cloud's save %s cannot be verified (errno=%d)", cloud, errno); got = -1; }
@@ -1413,6 +1579,7 @@ int save_sync_report_user(const char *save, const char *title, const char *folde
         }
         if (got > 0 && strcasecmp(other.title, title)) same = 0;
     }
+    if (got >= 0 && mirror_pending(dd)) snprintf(base, sizeof base, "%s", got > 0 ? other.hash : "");   // as the mount takes a copy into the save folder that did not finish
     pull_journal j; int pending = journal_read(dd, &j) != 0;   // a pull that did not finish: what is in place may be half the cloud's, so no comparison is offered;
     if (got >= 0 && same && !pending) ss_decide(mine.hash, damaged ? "" : base, got > 0 ? other.hash : "", mine.saved, other.saved, 1, &both);   // the mount puts this device's save back, then compares
     snprintf(dev, sizeof dev, "%s", other.device); for (char *s = dev; *s; s++) if (*s == ' ' || *s == '=') *s = '_';

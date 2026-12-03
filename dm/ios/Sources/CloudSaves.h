@@ -17,10 +17,18 @@ NSString *dm_cloud_saves_path(BOOL *stale);
 /// Store a bookmark for the folder the player just picked. Returns NO when the system refuses to make one.
 BOOL dm_store_cloud_saves(NSURL *url);
 
+/// The same for a plain save folder (DM_SAVE_SYNC_FILES, save_sync.h): the save as plain files, as Horizon, Eden or a Syncthing
+/// folder keeps it, not one packed file. Picking either kind of folder replaces the other.
+BOOL dm_store_plain_save_folder(NSURL *url);
+
+/// The picked folder is a plain save folder.
+BOOL dm_cloud_saves_files(void);
+
 /// Forget it: cloud saves off.
 void dm_clear_cloud_saves(void);
 
 /// Puts the picked folder into DM_SAVE_SYNC before the game starts (front_ios.m, at Play), its
-/// security scope held for the session. A DM_SAVE_SYNC from an env file or the launch environment
-/// wins. Turning cloud saves off in the launcher clears the one this set.
+/// security scope held for the session, and DM_SAVE_SYNC_FILES=1 when it is a plain save folder.
+/// A DM_SAVE_SYNC from an env file or the launch environment wins (with its own DM_SAVE_SYNC_FILES).
+/// Turning cloud saves off in the launcher clears the ones this set.
 void dm_cloud_saves_env(void);

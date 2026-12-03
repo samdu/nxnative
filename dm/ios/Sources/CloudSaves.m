@@ -3,6 +3,7 @@
 #import "CloudSaves.h"
 
 static NSString *const kCloudSaves = @"cloudSavesBookmark";
+static NSString *const kPlainFiles = @"cloudSavesPlainFiles";   // the picked folder is a plain save folder (DM_SAVE_SYNC_FILES)
 
 // Keep the exact URL whose scope was opened. The host writes there after every save, so keep
 // access until the launcher changes the folder or the process exits.
@@ -59,7 +60,7 @@ NSString *dm_cloud_saves_path(BOOL *stale) {
     return url.path;
 }
 
-BOOL dm_store_cloud_saves(NSURL *url) {
+static BOOL store(NSURL *url, BOOL files) {
     NSData *bookmark = fresh_bookmark(url);
     NSError *error = nil;
     NSURL *back = nil;
@@ -71,13 +72,18 @@ BOOL dm_store_cloud_saves(NSURL *url) {
         return NO;
     }
     [NSUserDefaults.standardUserDefaults setObject:bookmark forKey:kCloudSaves];
+    [NSUserDefaults.standardUserDefaults setBool:files forKey:kPlainFiles];
     close_scope();
-    fprintf(stderr, "launcher: cloud-save folder set to %s\n", url.path.UTF8String ?: "?");
+    fprintf(stderr, "launcher: %s set to %s\n", files ? "plain save folder" : "cloud-save folder", url.path.UTF8String ?: "?");
     return YES;
 }
+BOOL dm_store_cloud_saves(NSURL *url) { return store(url, NO); }
+BOOL dm_store_plain_save_folder(NSURL *url) { return store(url, YES); }
+BOOL dm_cloud_saves_files(void) { return [NSUserDefaults.standardUserDefaults boolForKey:kPlainFiles]; }
 
 void dm_clear_cloud_saves(void) {
     [NSUserDefaults.standardUserDefaults removeObjectForKey:kCloudSaves];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:kPlainFiles];
     close_scope();
 }
 
@@ -88,7 +94,9 @@ void dm_cloud_saves_env(void) {
     NSString *folder = dm_cloud_saves_path(&stale);
     if (stale && !folder) fprintf(stderr, "boot: the cloud-save folder needs to be chosen again; cloud saves are off\n");
     if (folder.length) {
+        BOOL files = dm_cloud_saves_files();
         setenv("DM_SAVE_SYNC", folder.fileSystemRepresentation, 1); fromPick = YES;
-        fprintf(stderr, "boot: cloud saves through %s\n", folder.fileSystemRepresentation);
-    } else if (fromPick) { unsetenv("DM_SAVE_SYNC"); fromPick = NO; }
+        if (files) setenv("DM_SAVE_SYNC_FILES", "1", 1); else unsetenv("DM_SAVE_SYNC_FILES");
+        fprintf(stderr, "boot: %s %s\n", files ? "saves as plain files in" : "cloud saves through", folder.fileSystemRepresentation);
+    } else if (fromPick) { unsetenv("DM_SAVE_SYNC"); unsetenv("DM_SAVE_SYNC_FILES"); fromPick = NO; }
 }
