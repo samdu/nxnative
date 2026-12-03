@@ -34,7 +34,7 @@ static inline __attribute__((always_inline)) void rec(const char *pane, const fl
     __builtin_memcpy(r + 24, &ty, 4); __builtin_memcpy(r + 28, &pt, 4); __builtin_memcpy(r + 32, &gw, 4); __builtin_memcpy(r + 36, &gh, 4); __builtin_memcpy(r + 40, &act, 4);
     __builtin_memcpy(r + 48, &pane, 8); __builtin_memcpy(r + 56, &p, 8);
 }
-#define REC(a) do { if ((a) != 8 && (a) != 3 && (fab(g[7]) >= 400 || (a) == 1)) rec(pane, st, g[7], gw, gh, (a) | (u32)(unsigned char)pane[0x58] << 8); } while (0)
+#define REC(a) do { if ((a) != 8 && (a) != 3 && (fab(g[7]) >= 400 || (a) == 1 || (a) == 12)) rec(pane, st, g[7], gw, gh, (a) | (u32)(unsigned char)pane[0x58] << 8); } while (0)
 #else
 #define REC(a) do { } while (0)
 #endif
@@ -52,11 +52,12 @@ void duo_calc(char *pane, const float *st) {
         // one, and was stretched each time until it passed the tallest (the ability wheel's C_CaptureBG_00 at k cubed)
         // A Capture pane with children draws them captured at its own size: grown instead (its height, +0x54, tagged the same way), it captures more above and
         // below at the same scale. Stretched, the map's terrain (drawn through N_Capture_00, 2250 x 1080) came out 1.24 times as tall as the pins drawn over it. One
-        // without children grabs the frame (the ability wheel's C_CaptureBG_00) and is stretched: grown, its grab missed the picture's bottom
-        if ((pane[0x58] & 0x40) && !leaf) {
+        // without children grabs the frame (the ability wheel's C_CaptureBG_00) and is stretched: grown, its grab missed the picture's bottom. Flags bit 6 is not
+        // Capture's alone: a layout's top RootPane has it too, and is left alone. Grown on the Mac: the map's N_Capture_00, C_CaptureMap_00 / _01, N_CaptureSh_00,
+        // the inventory's N_CaptureChara_00 and a part's RootPane under them
+        if ((pane[0x58] & 0x40) && !leaf && parent(pane)) {
             float *h = (float *)(pane + 0x54);
-            if (g[5] != 0 && (bits(*h) & 0x3ff) != 0x2a5) *h = tagged(*h * (gh < 1080 ? (gh + 2 * d) / gh : st[1]));
-            REC(1);
+            if (g[5] != 0 && (bits(*h) & 0x3ff) != 0x2a5) { *h = tagged(*h * (gh < 1080 ? (gh + 2 * d) / gh : st[1])); REC(12); }
             return;
         }
         if (leaf && g[5] != 0 && !stretched(g)) { float k = gh < 1080 ? (gh + 2 * d) / gh : st[1]; g[4] *= k; g[5] = tagged(g[5] * k); g[6] *= k; g[7] *= k; }
