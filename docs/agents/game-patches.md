@@ -147,7 +147,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | [The Legend of Zelda: Breath of the Wild](#the-legend-of-zelda-breath-of-the-wild) | 0 | 0 | 58 | 0 | 0 | `game`, `build` → `game` |
 | [The Legend of Zelda: Link's Awakening](#the-legend-of-zelda-links-awakening) | 1 | 0 | 0 | 0 | 0 | `build` → `game` |
 | [The Legend of Zelda: Ocarina of Time](#the-legend-of-zelda-ocarina-of-time) | 0 | 0 | 23 | 3 | 0 | `game` ×7 |
-| [The Legend of Zelda: Tears of the Kingdom](#the-legend-of-zelda-tears-of-the-kingdom) | 0 | 0 | 18 | 0 | 0 | `game` ×2 |
+| [The Legend of Zelda: Tears of the Kingdom](#the-legend-of-zelda-tears-of-the-kingdom) | 0 | 0 | 53 | 0 | 0 | `game` ×2 |
 | [Tomodachi Life: Living the Dream](#tomodachi-life-living-the-dream) | 0 | 0 | 1 | 0 | 0 | `game` |
 | [Trails in the Sky 1st Chapter](#trails-in-the-sky-1st-chapter) | 0 | 0 | 0 | 1 | 0 | `game` → `engine` |
 | [Trails in the Sky 1st Chapter (Asia)](#trails-in-the-sky-1st-chapter-asia) | 0 | 0 | 0 | 1 | 0 | `game` → `engine` |
@@ -1125,6 +1125,48 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 - **`game`**, frame rate, at goal, checked: 1.4.3 main, including the unmodified third animation caller. ARM64 execution covers both timing decisions, actor time factors and the carried 44/53 FPS fade increments: fractional game, cloth and integer fade clocks. The timing object, four actor animation sites and four byte fades belong to this game. Matching the actor functions and direct callees plus the relocated time constants and shared FrameRateMgr slot allows code movement across updates. A changed clock layout retains the ordinary frame step.
 - **`game`**, frame rate, at goal, checked: 1.4.3 main: all six functions located uniquely and rewritten byte-identical to the former fingerprinted rule; 1.0.0 main (different interval-based timing object): fails closed cleanly with no state page; 1.4.2's nine sites and x25/s9 fade registers verified against PR #793 disassembly and synthetic image tests: 60 fps frame step and render scale. The game's own 1.4.x timing object, anchored on the one caller of nn::oe::TryPopNotificationMessage (which calls the frame step directly) and locating all six functions and their registers structurally with full code checks, so updates that move code or reallocate registers (such as 1.4.2's D-pad fade using x25/s9 vs 1.4.3's x24/s10) match without per-build addresses or whole-function fingerprints; no engine sibling shares the code (BotW, SMO, MK8D, ACNH, Splatoon 2 / 3, Kirby, Mario Party, Ocarina, Smash, Metroid Dread, Origami King: no exact match, 2026-11-09)
 
+- **1.4.3 `main`** `277178b7…` ([patches.py:788](../../dm/games/0100F2C0115B6000/patches.py#L788))
+  <details><summary>35 stub sites</summary>
+
+  - stub `+0x9a1bc`: scene camera aspect: the screen's ratio instead of 16:9 while the screen shape is on
+  - stub `+0xd4fdc`: screen shape: a 16:9 projection aspect set here takes the screen's ratio (site 1: view update, from camera parameters +0x218)
+  - stub `+0x593110`: Pane matrix calculation (common path): a HUD widget at the edge moved to the taller screen's edge, full-screen backgrounds stretched (duo_anchor.c)
+  - stub `+0x5931b0`: Pane matrix calculation (inline path): a HUD widget at the edge moved to the taller screen's edge, full-screen backgrounds stretched (duo_anchor.c)
+  - stub `+0x628c3c`: game camera fovy (inlined setFovy_): widened for a view of the screen's ratio, 16:9's sides kept
+  - stub `+0x628c7c`: screen shape: a 16:9 projection aspect set here takes the screen's ratio (site 0: the game camera's own parameter +0x140)
+  - stub `+0x6ee938`: screen shape site 10: 1280x720 → the host's height
+  - stub `+0x89ddac`: screen shape: a 16:9 projection aspect set here takes the screen's ratio (site 5: a 16:9 constant with a 1280x720 viewport)
+  - stub `+0x8c3fe8`: screen shape site 11: 1280x720 → the host's height
+  - stub `+0xb43468`: screen shape: a 16:9 projection aspect set here takes the screen's ratio (site 2: from parameters +0x68)
+  - stub `+0xbdb584`: screen shape site 0: 1920x1080 beside NvInitializeGraphics (graphics init) → the host's height
+  - stub `+0xc02618`: screen shape: a 16:9 projection aspect set here takes the screen's ratio (site 4: sead::PerspectiveProjection constructor)
+  - stub `+0xc02694`: sead::PerspectiveProjection fovy widened for a view of the screen's ratio (more above and below, 16:9 sides), stored widened
+  - stub `+0xd081fc`: screen shape site 5: 1920x1080 at +0x260 (object 0xd080c4) → the host's height
+  - stub `+0xd08214`: screen shape site 6: 1280x720 at +0x268 (object 0xd080c4) → the host's height
+  - stub `+0xd404e0`: screen shape site 2: 1280x720 at +0xb70 (display object, setup) → the host's height
+  - stub `+0xd404f0`: screen shape site 1: 1920x1080 at +0xb68 (display object, setup) → the host's height
+  - stub `+0xd40d50`: screen shape site 3: 1920x1080 at +0xb68 (display object, init) → the host's height
+  - stub `+0xd40d5c`: screen shape site 4: 1280x720 at +0xb70 / +0xb78 (display object, init) → the host's height
+  - stub `+0xd42748`: screen shape: a 16:9 projection aspect set here takes the screen's ratio (site 3: sead::PerspectiveProjection::set)
+  - stub `+0xd4275c`: sead::PerspectiveProjection fovy widened for a view of the screen's ratio (more above and below, 16:9 sides), stored widened
+  - stub `+0xd47068`: screen shape site 12: 1280x720 → the host's height
+  - stub `+0xe64104`: screen shape site 8: 1920x1080 object default → the host's height
+  - stub `+0xedfe90`: screen shape site 7: 1920x1080 render target descriptor → the host's height
+  - stub `+0x10b7c4c`: screen shape: the text composites' 16:9 ortho (before the quad's matrix) as a 16:9 band in the middle
+  - stub `+0x10cc944`: screen shape: the 2D layer's 16:9 ortho matrix copied as a 16:9 band in the middle of the taller picture
+  - stub `+0x10d3cc4`: screen shape: projection texgen from a 16:9 screen size samples the whole taller picture (height x k)
+  - stub `+0x10d816c`: Pane subtree matrix recalculation: the same edge rule and stretch (duo_anchor.c)
+  - stub `+0x1eba890`: screen shape site 9: 1920x1080 object default → the host's height
+  - stub `+0x218eeb8`: scene camera aspect: the screen's ratio instead of 16:9 while the screen shape is on
+  - stub `+0x22dc2c0`: screen shape: a 16:9 projection aspect set here takes the screen's ratio (site 6: a 16:9 constant with a 1280x720 viewport)
+  - stub `+0x27d53f8`: sead::PerspectiveProjection fovy widened for a view of the screen's ratio (more above and below, 16:9 sides), stored widened
+  - stub `+0x27d5444`: PerspectiveProjection matrix: the HUD camera (16:9, near 1, far 10000) takes the screen's ratio and a widened vertical angle
+  - stub `+0x2880b3c`: screen shape site 13: 1280x720 → the host's height
+  - stub `+0x2880e34`: screen shape site 14: 1280x720 → the host's height
+
+  </details>
+
+  - launcher capabilities: SCREEN_ASPECT
 - **anchored frame step** (`main` of builds without FRAME_STEP): 60 fps frame step and render scale: the one function that calls `_ZN2nn2oe25TryPopNotificationMessageEPj`, its sites checked in each build's code; on the reviewed builds `-0x232f5c`, `-0x93b74`, `-0x915d4`, `-0x4ed88`, `+0x24`, `+0x34`, `+0x4c`, `+0x6aee4`, `+0x33abc4`, `+0x33ac40`, `+0x683304` from the anchor (frame step: `+0x18`; game step reader 2: `+0x4c`, `+0x58`; menu fade: `+0x130`; swapchain argument: `+0x1a4`; view render size: `+0x9c`, `+0x15c`); `+0x34`, `+0x4c` in it (frame step: `+0x18`; game step reader 2: `+0x4c`, `+0x58`; menu fade: `+0x130`; swapchain argument: `+0x1a4`; view render size: `+0x9c`, `+0x15c`); launcher capabilities on matching builds: FRAME_STEP_VARIABLE
 
 ### Tomodachi Life: Living the Dream
@@ -1317,10 +1359,10 @@ Profile keys (`game.tsv`) whose value changes what the host does, set away from 
 | `game_args +set r_swapInterval 1 +set com_adaptiveTickMaxHz 90` | [DOOM: Eternal](../../dm/games/0100B1A00D8CE000/README.md), [Wolfenstein II: The New Colossus](../../dm/games/01009040091E0000/README.md) | `game`, at goal | the profile selects the swap interval and adaptive tick ceiling by engine console variable name across builds |
 | `game_env DOTNET_GCRegionRange=60000000` | [Absolum](../../dm/games/0100A83022A22000/README.md), [MARVEL Cosmic Invasion](../../dm/games/010059D020C26000/README.md) | `game`, at goal | measured for the game's regions |
 | `perf_mode boost` | [Big Brain Academy: Brain vs. Brain](../../dm/games/0100620012D6E000/README.md), [Rhythm Heaven Groove](../../dm/games/0100D9F01D474000/README.md) | `game`, at goal | a combination a Switch 1 never reports: a choice per game |
-| `screen_aspect on` | [Animal Crossing: New Horizons](../../dm/games/01006F8002326000/README.md), [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md) | `game`, at goal | the output size is the host's, but the stubs that follow it (projections, layout panes, screen copies) are this build's code |
 | `shader_key_skip 0x7d0+0x18` | [EA SPORTS FC 26](../../dm/games/01004FF021942000/README.md), [EA SPORTS FC 27](../../dm/games/0100C49025D3E000/README.md) | `game`, at goal | the engine shares one control section among shaders; leaving GLSLC's compile information out of every game's keys would change every shader key |
 | `snowdrop_pools 2048 512 1280` | [Mario + Rabbids Kingdom Battle](../../dm/games/010067300059A000/README.md), [Mario + Rabbids® Sparks of Hope](../../dm/games/0100317013770000/README.md) | `game`, at goal | the rewriter gates the allocator in any build (snowdrop_pools.py) and hle_svc.c keeps the native 12 GB on Mac and entitled iOS; the compact sizes apply only to an unentitled iPhone's alias region, a platform limit |
 | `stdalloc_cap 0xc0000000` | [Digimon Story Time Stranger](../../dm/games/010062E01FE0C000/README.md), [Unrailed!](../../dm/games/010042C011476000/README.md) | `game`, at goal | what the regions after it need, measured by the NSP script's region check, or 1 GB from its heap check; the host's cap is the default |
+| `screen_aspect on` | [Animal Crossing: New Horizons](../../dm/games/01006F8002326000/README.md), [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md), [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md) | `game`, at goal | the output size is the host's, but the stubs that follow it (projections, layout panes, screen copies) are this build's code |
 | `stdalloc_cap 0xa0000000` | [Absolum](../../dm/games/0100A83022A22000/README.md), [Love Is All Around 2](../../dm/games/0100D2C024D06000/README.md), [MARVEL Cosmic Invasion](../../dm/games/010059D020C26000/README.md) | `game`, at goal | what the regions after it need, measured by the NSP script's region check, or 1 GB from its heap check; the host's cap is the default |
 | `alloc_big_align on` | [13 Sentinels: Aegis Rim](../../dm/games/01003FC01670C000/README.md), [13 Sentinels: Aegis Rim (Asia)](../../dm/games/01008D7016438000/README.md), [13 Sentinels: Aegis Rim (Japan)](../../dm/games/010045C014650000/README.md), [Unicorn Overlord](../../dm/games/010069401ADB8000/README.md), [Unicorn Overlord (Asia)](../../dm/games/010054B01AD92000/README.md) | `game` → `host`, gap | the cause is a memory pool's GPU address, big-page aligned on hardware and the CPU address here: pool GPU addresses aligned as hardware does, or this alignment for every game |
 | `mem_map_limit on` | [Pokémon Legends: Z-A](../../dm/games/0100F43008C44000/README.md), [Pokémon Scarlet](../../dm/games/0100A3D008C5C000/README.md), [Pokémon Violet](../../dm/games/01008F6008C5E000/README.md), [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md), [Xenoblade Chronicles 3](../../dm/games/010074F013262000/README.md), [Xenoblade Chronicles X: Definitive Edition](../../dm/games/0100453019AA8000/README.md) | `game` → `host`, gap | Horizon's limit; off by default because Ace Attorney Investigations Collection maps a little more than its profile's 1 GB pool, which is the thing to fix |

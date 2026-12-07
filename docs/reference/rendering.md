@@ -3490,6 +3490,14 @@ Digimon Story Cyber Sleuth: Complete Edition (Media.Vision's MVGL engine, SDK 6.
 - **Check:** the [Duo harness](../../dm/ios/tests/duo/README.md) tests the taller picture on a matching screen and on a wider screen, and the production root view following a reported shape and returning to 16:9. Not yet run on a device.
 - **Found on:** [Breath of the Wild](../../dm/games/01007EF00011E000/README.md#screen-shape-dm_screen_aspect-current) and [Animal Crossing: New Horizons](../../dm/games/01006F8002326000/README.md#screen-shape-dm_screen_aspect-current) with `DM_SCREEN_ASPECT=1.43`.
 
+### HUD widgets left in the 16:9 band by the layout's own matrix pass
+
+- **Symptom:** with *Picture shape* at 1.43:1 and a game's `duo_anchor.c` (the HUD's edge widgets moved to a taller screen's edges), some panes past the edge distance stay in the 16:9 band while their neighbours move: on Tears of the Kingdom the pause menu's top and bottom walls (`P_ImageU_00` / `P_ImageD_00` at y 480) stayed as a strip across the map while the tabs above them moved.
+- **Cause:** nn::ui2d also recomputes a subtree's global matrices outside `Pane::Calculate`, in a recursive pass that calls the same matrix calculation for each dirty pane and clears its dirty flag. The edge rule hooked only `Calculate`, so a pane that pass reached got its unshifted matrix back, and `Calculate` no longer recomputed it.
+- **Fix:** the same `duo_calc` call after the matrix calculation in that pass, as well as in `Calculate`. The rule is idempotent: a moved pane carries a tag in the low bits of its global y, and counts as moved (for itself and its descendants) only while its matrix holds it, so a recomputation without the shift, or a hook reached without a recomputation, neither blocks nor doubles a shift. A list of moved panes does not do: its stale entries cannot be checked (a freed pane's page may be unmapped), and evicting a live one moves that widget's children twice.
+- **Check:** at `DM_SCREEN_ASPECT=1.43` on the Mac, headless: the map screen's walls at the screen's edges, `DM_CTL` `memdump` of the panes (global y +0x8c).
+- **Found on:** [Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md#screen-shape) 1.4.3 (`main+0x10d8130`, the call at +0x10d816c).
+
 ### Purple band flickers in native fullscreen on mirrored HDMI displays
 
 - **Symptom:** on M4 Pro and M5 Pro Macs (macOS 26.6.2–27.2.1), a ragged purple or pink horizontal band flickers across the top of the picture in native fullscreen on a mirrored HDMI display (or on whichever display is primary), with both bilinear present and MetalFX upscaling, while a maximized window on the same display is clean ([issue #1821](https://github.com/seedds/nxnative/issues/1821)).
