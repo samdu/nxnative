@@ -566,6 +566,7 @@ def screen_shape(ctx):
     the button guide's icons round) and on an iPhone Duo"""
     if not ctx.state: return   # no frame step placed: no state page to read
     here, emit, fs_site, fs_put, FS_STATE_OFF = ctx.here, ctx.emit, ctx.site, ctx.put, ctx.state
+    ctx.capabilities.add('RENDER_1080')   # the launcher's 1080p rendering (settings.tsv fixups:RENDER_1080): the render target block's stubs below
     ctx.capabilities.add('SCREEN_ASPECT')   # the launcher's Picture shape (settings.tsv fixups:SCREEN_ASPECT)
     # The game's 1920x1080 and 1280x720 pairs (movk xN,#1080 or #720,lsl #32): each takes the host's height while its bit of state +0x54 is set and the host set one.
     # x16 is free at every site (checked: written or unused before the next call or return; 1.4.3 main+0x8c81f4 reads it and is left out)

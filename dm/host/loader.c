@@ -574,6 +574,7 @@ static void read_layout(module_t *m, const char *dir) {
         else if (!strcmp(key, "RENDER_SCALE")) m->render_scale_max = (uint32_t)v;
         else if (!strcmp(key, "MOVIE_NATIVE_COLOR_KEYS")) m->movie_native_color_keys = v == 1;
         else if (!strcmp(key, "STEP_MAX")) m->step_max = (uint32_t)v;
+        else if (!strcmp(key, "RENDER_1080")) m->render_1080 = v == 1;
         else if (!strcmp(key, "FRAME_STEP_120")) m->fstep_t120 = v != 0;
         else if (!strcmp(key, "FRAME_STEP_VARIABLE")) m->fstep_variable = v == 1;
         else if (!strcmp(key, "UE_MALLOC_VT")) m->ue_malloc_vt = v;
@@ -651,6 +652,8 @@ int dm_fps_variable;   // elapsed-time steps selected at startup on a build that
 static int g_fstep_variable;
 static const char *g_fps_mod;   // the module holding the state page (for the log)
 static float g_render_scale_max = 1.0f;   // the render-scale stub's largest scale (RENDER_SCALE in its fixups table; 1 for a stub that only lowers the game's size)
+static int g_render_1080;                 // the build can enlarge its render target block (the RENDER_1080 capability: Tears of the Kingdom 1.4.3), so DM_RENDER_1080 is taken
+#define RENDER_1080_EXTRA "96"            // MB on top of that block at 1080p, for the tallest shape too (README.md, Render scale)
 static int g_fstep_t120;                  // the frame step stub takes ticks of 1/120 s (the FRAME_STEP_120 capability): the page's unit (+0x38) is 120, and 40 fps is taken
 static void install_fps_state(module_t *m) {
     size_t need = m->fstep_variable ? FSTEP_VARIABLE_SIZE : 0x40;
@@ -658,7 +661,7 @@ static void install_fps_state(module_t *m) {
     if (m->fps_state_off > m->size || m->size - m->fps_state_off < need || m->fps_state_off < m->key_page_off + m->key_page_size) die("%s: frame step state page out of range", m->name);
     dm_fps_state = m->base + m->fps_state_off; g_fps_mod = m->name; dm_fps_step_max = (int)m->step_max;
     if (m->render_scale_max > 1) g_render_scale_max = (float)m->render_scale_max;
-    g_fstep_t120 = m->fstep_t120;
+    g_fstep_t120 = m->fstep_t120; g_render_1080 = m->render_1080;
     g_fstep_variable = m->fstep_variable;
 }
 static int g_fps_cut_active;
@@ -732,7 +735,12 @@ void dm_fps_state_apply(void) {
     if (rs) { char *end; sc = strtof(rs, &end); if (end == rs || *end || !(sc >= 0.5f && sc <= hi)) { LOG("[RED] DM_RENDER_SCALE=%s: must be 0.5 to %.1f; keeping the game's size", rs, hi); sc = 1.0f; } else LOG("%s: 3D views rendered at %.2f of the game's size (DM_RENDER_SCALE)", g_fps_mod, sc); }
     memcpy(dm_fps_state + 0x10, &sc, sizeof sc);
     // More room in the game's render target block, for trials of a render scale above 1 (Tears of the Kingdom's stub at main+0x8c9188, the only one that reads the field)
-    const char *xb = getenv("DM_RT_BLOCK_EXTRA");
+    // The launcher's 1080p rendering (DM_RENDER_1080, builds with the RENDER_1080 capability): the scale that makes the 1600x900 views 1920 wide, with the room it needs; it wins over DM_RENDER_SCALE
+    const char *xb = getenv("DM_RT_BLOCK_EXTRA"), *hd = getenv("DM_RENDER_1080");
+    if (hd && !strcmp(hd, "1")) {
+        if (!g_render_1080) LOG("[RED] DM_RENDER_1080=1: this build has no stub for it; keeping the render scale");
+        else { sc = 1.2f; memcpy(dm_fps_state + 0x10, &sc, sizeof sc); if (!xb) xb = RENDER_1080_EXTRA; LOG("%s: 3D views rendered at 1080p, %.2f of the game's size (DM_RENDER_1080)", g_fps_mod, sc); }
+    }
     if (xb) {
         int mb = atoi(xb); if (mb < 0 || mb > 512) { LOG("[RED] DM_RT_BLOCK_EXTRA=%s: 0 to 512 MB; adding none", xb); mb = 0; }
         uint32_t extra = (uint32_t)mb << 20; memcpy(dm_fps_state + 0x3c0, &extra, 4); LOG("%s: render target block + %d MB (DM_RT_BLOCK_EXTRA)", g_fps_mod, mb);
