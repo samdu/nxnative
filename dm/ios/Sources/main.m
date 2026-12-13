@@ -197,6 +197,17 @@ static bool boot_switches(NSString *doc, NSString *res) {
     return true;
 }
 
+// Ten launches' logs in Documents: log.txt, log.prev.txt (the launch before), then log.prev2.txt to log.prev9.txt, the oldest. A launch that only shows the launcher counts too
+static void logs_rotate(NSString *doc) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *(^path)(int) = ^(int i) { return [doc stringByAppendingPathComponent:i == 0 ? @"log.txt" : i == 1 ? @"log.prev.txt" : [NSString stringWithFormat:@"log.prev%d.txt", i]]; };
+    if (![fm fileExistsAtPath:path(0)]) return;
+    for (int i = 9; i > 0; i--) {
+        if (![fm fileExistsAtPath:path(i - 1)]) continue;
+        [fm removeItemAtPath:path(i) error:nil]; [fm moveItemAtPath:path(i - 1) toPath:path(i) error:nil];
+    }
+}
+
 static NSString *program_env(void);
 static int boot_env(void) {
     NSFileManager *fm = NSFileManager.defaultManager;
@@ -208,9 +219,9 @@ static int boot_env(void) {
         NSURL *u = [NSURL fileURLWithPath:[doc stringByAppendingPathComponent:d]]; NSError *e = nil;
         if ([fm fileExistsAtPath:u.path] && ![u setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:&e]) fprintf(stderr, "boot: %s could not be excluded from backup: %s\n", d.UTF8String, e.localizedDescription.UTF8String);
     }
-    // Log: the host only writes to stderr; redirect it to Documents/log.txt (the previous one is kept as log.prev.txt), retrieve it from the Files app when something goes wrong
-    NSString *log = [doc stringByAppendingPathComponent:@"log.txt"], *prev = [doc stringByAppendingPathComponent:@"log.prev.txt"];
-    [fm removeItemAtPath:prev error:nil]; [fm moveItemAtPath:log toPath:prev error:nil];
+    // Log: the host only writes to stderr; redirect it to Documents/log.txt (earlier ones are kept, logs_rotate), retrieve it from the Files app when something goes wrong
+    NSString *log = [doc stringByAppendingPathComponent:@"log.txt"];
+    logs_rotate(doc);
     if (freopen(log.fileSystemRepresentation, "w", stderr)) setvbuf(stderr, NULL, _IOLBF, 0);
     bool switches_ok = boot_switches(doc, res);
     dm_session_events_init(doc.fileSystemRepresentation, NULL, 1);   // before program_env so a missing variant or RomFS writes boot_failed
