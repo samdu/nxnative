@@ -262,6 +262,7 @@ class LauncherSettingsTests(unittest.TestCase):
                     rows = settings.build(gid, tmp, Path(tmp) / 'control.nacp')['settings']
                     shape = next(row for row in rows if row['env'] == 'DM_SCREEN_ASPECT')
                     self.assertEqual(shape['default'], 'auto')
+                    self.assertEqual(shape['options'], [['device', 'Device'], ['0', 'External'], ['auto', 'Auto']])   # three short choices: one sliding control
 
     def test_malformed_platform_defaults_are_rejected(self):
         for default in ('1|', '|0', '1|0|1'):
