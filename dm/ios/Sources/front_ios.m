@@ -343,6 +343,9 @@ static CGFloat tv_max_width(void) {
     return lines * 16 / 9;
 }
 void dm_screen_shape_wide(int wide);   // loader.c: 16:9 while the TV shows a game that draws the device's taller shape (profile screen_aspect live)
+static void tv_log_drawable(DmGameView *v) {   // the size the present scales to; below the cap when the display's scale holds no more
+    CGSize d = ((CAMetalLayer *)v.layer).drawableSize; LOG("front end: the TV's drawable is %.0fx%.0f (at most %.0f across)", d.width, d.height, v.maxPixelWidth);
+}
 static void tv_attach(void) {
     DmGameView *v = g_root.game; if (!g_tv || !v || v.superview == g_tv.rootViewController.view) return;
     // Taken from the picture, not the screen, so a display of another shape still gets all those pixels across the picture (DmGameView layoutSubviews applies it)
@@ -357,12 +360,13 @@ static void tv_attach(void) {
     for (UIScreenMode *m in s.availableModes) [modes addObject:[NSString stringWithFormat:@"%.0fx%.0f", m.size.width, m.size.height]];
     LOG("front end: TV mode %.0fx%.0f (preferred %.0fx%.0f, scale %.2f, %ld Hz), modes %s", s.currentMode.size.width, s.currentMode.size.height, s.preferredMode.size.width, s.preferredMode.size.height,
         s.nativeScale, (long)s.maximumFramesPerSecond, [modes componentsJoinedByString:@" "].UTF8String);
+    dispatch_async(dispatch_get_main_queue(), ^{ if (g_tv && v.window == g_tv) tv_log_drawable(v); });   // once laid out there
 }
 static void tv_resize(void) {   // main thread: the setting or the audio route changed while the TV shows the game
     DmGameView *v = g_root.game; if (!g_tv || !v || v.superview != g_tv.rootViewController.view) return;
     CGFloat w = tv_max_width(); if (w == v.maxPixelWidth) return;
     v.maxPixelWidth = w; [v setNeedsLayout]; [v layoutIfNeeded];
-    CGSize d = ((CAMetalLayer *)v.layer).drawableSize; LOG("front end: the TV's picture is now %.0fx%.0f", d.width, d.height);
+    tv_log_drawable(v);
 }
 static void tv_detach(void) {
     DmGameView *v = g_root.game; g_tv = nil; v.maxPixelWidth = 0; dm_screen_shape_wide(0);

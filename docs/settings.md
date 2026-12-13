@@ -81,7 +81,7 @@ Breath of the Wild renders 1280x720 in handheld mode. Docked it renders its worl
 iPhone and iPad with a [TV or monitor](#tv) on a cable. The size of the picture the app sends to it: **1080p**, the default, leaves the enlargement to the TV; **1440p** and **4K** have the app scale the picture to that size, with the scaler chosen under [Upscaling](#upscaling), so set that to **MetalFX** for its sharper edges. The size the game renders does not change.
 
 - **Cost:** GPU time, heat and memory, most at 4K. If the frame rate drops, take 1440p, or go back to 1080p.
-- **The display decides the limit:** a 1080p monitor, or an adapter that carries only 1080p, gets 1080p whatever the choice. The line `front end: TV mode` in `Documents/log.txt` lists the modes the display offers.
+- **The display decides the limit:** a 1080p monitor, or an adapter that carries only 1080p, gets 1080p whatever the choice. In `Documents/log.txt`, `front end: TV mode` lists the modes the display offers and `front end: the TV's drawable is` the size in use.
 - **AirPlay stays at 1080p.** The app recognises AirPlay by where the sound goes, so with headphones connected during AirPlay leave this at 1080p.
 - It is in the in-game menu too, so the sizes can be compared on the TV while the game runs.
 
