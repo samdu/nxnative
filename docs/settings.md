@@ -82,7 +82,7 @@ iPhone and iPad with a [TV or monitor](#tv) on a cable. The size of the picture 
 
 - **Cost:** GPU time, heat and memory, most at 4K. If the frame rate drops, take 1440p, or go back to 1080p.
 - **The display decides the limit:** a 1080p monitor, or an adapter that carries only 1080p, gets 1080p whatever the choice. In `Documents/log.txt`, `front end: TV mode` lists the modes the display offers and `front end: the TV's drawable is` the size in use.
-- **AirPlay stays at 1080p.** The app recognises AirPlay by where the sound goes, so with headphones connected during AirPlay leave this at 1080p.
+- **AirPlay stays at 1080p.** The app recognises AirPlay by where the sound goes, so with headphones connected during AirPlay leave this at 1080p, and a TV on a cable whose sound you send to an AirPlay speaker gets 1080p.
 - It is in the in-game menu too, so the sizes can be compared on the TV while the game runs.
 
 ### Game's upscaler
