@@ -1226,6 +1226,12 @@ static Class DuoHarnessInstallReservedRegionProbe(UIView *view) API_AVAILABLE(io
         XCTAssertEqualWithAccuracy(metal.drawableSize.width, sizes[i].w, 0.5, @"%s", sizes[i].value); XCTAssertEqualWithAccuracy(metal.drawableSize.height, sizes[i].h, 0.5, @"%s", sizes[i].value);
     }
     unsetenv("DM_TV_RES");
+    // A mode change takes the window off its scene and puts it back, with the game still in it (the mode here is the screen's own: a simulator has no other)
+    void dm_tv_mode_set(UIWindowScene *ws, UIWindow *w, UIScreenMode *mode);
+    UIWindowScene *scene = window.windowScene;
+    dm_tv_mode_set(scene, window, scene.screen.currentMode);
+    XCTAssertTrue(window.windowScene == scene); XCTAssertFalse(window.hidden); XCTAssertTrue(game.window == window);
+    XCTAssertTrue(CGRectEqualToRect(window.frame, scene.screen.bounds));
     [tv sceneDidDisconnect:root.view.window.windowScene];
     XCTAssertTrue(game.superview == root.view); XCTAssertEqual(duo_harness_shape_wide(), 0); XCTAssertEqual(dm_opmode(), 0);
     shape(1920, 1080); [root.view setNeedsLayout]; [root.view layoutIfNeeded];

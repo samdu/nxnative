@@ -351,7 +351,15 @@ UIScreenMode *dm_tv_mode_1080(NSArray<UIScreenMode *> *modes) {
     for (UIScreenMode *m in modes) if (m.size.width == 1920 && m.size.height == 1080) return m;
     return nil;
 }
-static void tv_signal(UIScreen *s) {
+// UIKit takes a mode other than the default before the screen has a window (Presenting content on a connected display): a window already there leaves its scene for the change. w nil: none yet
+void dm_tv_mode_set(UIWindowScene *ws, UIWindow *w, UIScreenMode *mode) {
+    if (w) { w.hidden = YES; w.windowScene = nil; }
+    ws.screen.currentMode = mode;
+    if (w) { w.windowScene = ws; w.frame = ws.screen.bounds; w.hidden = NO; }
+}
+static void tv_mode_changed(UIScreen *s);
+static void tv_signal(UIWindowScene *ws, UIWindow *w) {
+    UIScreen *s = ws.screen;
     static BOOL forced;   // only a mode set here is taken back
     const char *e = getenv("DM_TV_RES"); UIScreenMode *want = nil;
     if (e && !strcmp(e, "1080-signal") && !tv_airplay()) {
@@ -363,7 +371,8 @@ static void tv_signal(UIScreen *s) {
     forced = force;
     if (!want || CGSizeEqualToSize(want.size, s.currentMode.size)) return;
     LOG("front end: TV signal %.0fx%.0f → %.0fx%.0f", s.currentMode.size.width, s.currentMode.size.height, want.size.width, want.size.height);
-    s.currentMode = want;   // UIScreenModeDidChangeNotification follows (tv_mode_changed)
+    dm_tv_mode_set(ws, w, want);
+    if (w) tv_mode_changed(s);
 }
 void dm_screen_shape_wide(int wide);   // loader.c: 16:9 while the TV shows a game that draws the device's taller shape (profile screen_aspect live)
 static void tv_log_drawable(DmGameView *v) {   // the size the present scales to; below the cap when the display's scale holds no more
@@ -372,7 +381,7 @@ static void tv_log_drawable(DmGameView *v) {   // the size the present scales to
 static void tv_attach(void) {
     DmGameView *v = g_root.game; if (!g_tv || !v || v.superview == g_tv.rootViewController.view) return;
     // Taken from the picture, not the screen, so a display of another shape still gets all those pixels across the picture (DmGameView layoutSubviews applies it)
-    tv_signal(g_tv.windowScene.screen);
+    tv_signal(g_tv.windowScene, g_tv);
     v.maxPixelWidth = tv_max_width();
     dm_screen_shape_wide(1);   // the present then reports 16:9 and front_picture_shape lays the view out again
     [g_tv.rootViewController.view addSubview:v]; [g_tv.rootViewController.view setNeedsLayout]; [g_root.view setNeedsLayout];   // the phone's pad takes the whole screen
@@ -388,7 +397,7 @@ static void tv_attach(void) {
 }
 static void tv_resize(void) {   // main thread: the setting or the audio route changed while the TV shows the game
     DmGameView *v = g_root.game; if (!g_tv || !v || v.superview != g_tv.rootViewController.view) return;
-    tv_signal(g_tv.windowScene.screen);
+    tv_signal(g_tv.windowScene, g_tv);
     CGFloat w = tv_max_width(); if (w == v.maxPixelWidth) return;
     v.maxPixelWidth = w; [v setNeedsLayout]; [v layoutIfNeeded];
     tv_log_drawable(v);
@@ -465,6 +474,7 @@ bool dm_setting_live(const char *env, const char *value) {
 @end
 @implementation DmTVSceneDelegate
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)o {
+    tv_signal((UIWindowScene *)scene, nil);   // before the window; the launcher's choice reaches the environment at Play, so a TV connected earlier changes in tv_attach
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     self.window.rootViewController = [DmTVVC new];
     self.window.hidden = NO;   // without a window iOS goes on mirroring the phone; not key, so the phone's window keeps the keyboard
