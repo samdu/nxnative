@@ -581,6 +581,20 @@ def screen_shape(ctx):
             emit(w)
         emit(B(here(), site + 4))
         fs_put(site, [B(site, start)], why)
+    # The render target allocator's one block (its size, 0x6F00000, loaded for main+0x8cfc9c; it cannot grow): the host's extra bytes (state +0x3c0, DM_RT_BLOCK_EXTRA) go on top. x16 is free
+    fs_site(0x8c9188, '68a642a9')
+    start = here(); emit(0xa942a668); emit(ADRP(16, here(), FS_STATE_OFF))
+    for w in (0xb9400210 | (0x3c0 // 4) << 10, 0x8b100108): emit(w)   # ldr w16,[x16,#0x3c0]; add x8,x8,x16
+    emit(B(here(), 0x8c918c))
+    fs_put(0x8c9188, [B(0x8c9188, start)], 'render target block size + the host\'s extra')
+    # The block comes out of the Graphics module's own heap, which has no room for more: that heap (main+0x169824: x0 size, x1 → its name) takes the same extra bytes
+    fs_site(0x92cdf8, '8bf2e097')
+    start = here(); emit(0xf9400030); emit(ADRP(17, here(), 0x2c6c000))   # ldr x16,[x1]
+    for w in (0x910dee31, 0xeb11021f, 0x54000081): emit(w)   # add x17,x17,#0x37b ("Graphics"); cmp x16,x17; b.ne +16
+    emit(ADRP(16, here(), FS_STATE_OFF))
+    for w in (0xb9400210 | (0x3c0 // 4) << 10, 0x8b100000): emit(w)   # ldr w16,[x16,#0x3c0]; add x0,x0,x16
+    emit(B(here(), 0x169824))
+    fs_put(0x92cdf8, [B(0x92cdf8, start) | 0x80000000], 'Graphics heap + the render target block\'s extra')
     for bit, (site, reg, load, why) in enumerate((
             (0xbdb584, 8, OUT, '1920x1080 beside NvInitializeGraphics (graphics init)'),
             (0xd404f0, 9, OUT, '1920x1080 at +0xb68 (display object, setup)'),

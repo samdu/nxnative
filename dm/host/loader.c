@@ -731,6 +731,12 @@ void dm_fps_state_apply(void) {
     const char *rs = getenv("DM_RENDER_SCALE"); float sc = 1.0f, hi = g_render_scale_max;
     if (rs) { char *end; sc = strtof(rs, &end); if (end == rs || *end || !(sc >= 0.5f && sc <= hi)) { LOG("[RED] DM_RENDER_SCALE=%s: must be 0.5 to %.1f; keeping the game's size", rs, hi); sc = 1.0f; } else LOG("%s: 3D views rendered at %.2f of the game's size (DM_RENDER_SCALE)", g_fps_mod, sc); }
     memcpy(dm_fps_state + 0x10, &sc, sizeof sc);
+    // More room in the game's render target block, for trials of a render scale above 1 (Tears of the Kingdom's stub at main+0x8c9188, the only one that reads the field)
+    const char *xb = getenv("DM_RT_BLOCK_EXTRA");
+    if (xb) {
+        int mb = atoi(xb); if (mb < 0 || mb > 512) { LOG("[RED] DM_RT_BLOCK_EXTRA=%s: 0 to 512 MB; adding none", xb); mb = 0; }
+        uint32_t extra = (uint32_t)mb << 20; memcpy(dm_fps_state + 0x3c0, &extra, 4); LOG("%s: render target block + %d MB (DM_RT_BLOCK_EXTRA)", g_fps_mod, mb);
+    }
     // The game's own dynamic resolution, for builds whose stubs read it (the DYNAMIC_RESOLUTION capability of a frame step stub: Ocarina of Time's level function): 1 lets it
     // run, 0 (the default) holds full resolution. Builds without such a stub ignore the field
     const char *dr = getenv("DM_DYNAMIC_RESOLUTION"); uint32_t dyn = dr && !strcmp(dr, "1");
