@@ -793,6 +793,14 @@ int main(int argc, char **argv) { @autoreleasepool {
             int bad=0; for(int i=0;i<40*32;i++) bad+=memcmp(o+4*i,colors[0],4)!=0;
             EXPECT(m4?"Metal 4: 5:4 crop fills a 5:4 canvas with no bars":"classic: 5:4 crop fills a 5:4 canvas with no bars",0,bad);free(o);res_remove(ot);
         }
+        {   // a taller picture close to the canvas's shape loses its edges instead of being stretched; others are left alone
+            mtl_present_screen(1920,1320); NSUInteger t[4]={0,0,1920,1320}; present_trim(t,1920,1320,2420,1668);
+            EXPECT("trim: 1920x1320 on an iPad's 2420x1668 keeps 1915 columns",1915,(int)t[2]);EXPECT("trim: centred",2,(int)t[0]);EXPECT("trim: every row",1320,(int)t[3]);
+            NSUInteger d[4]={0,0,1920,1344}; mtl_present_screen(1920,1344); present_trim(d,1920,1344,2670,1878); EXPECT("trim: 1920x1344 on the Duo's 2670x1878",1911,(int)d[2]);
+            NSUInteger v[4]={0,0,1920,1320}; present_trim(v,1920,1320,2432,1668); EXPECT("trim: a narrower picture loses rows",1317,(int)v[3]);EXPECT("trim: and no columns",1920,(int)v[2]);
+            NSUInteger q[4]={0,0,1920,1320}; present_trim(q,1920,1320,1920,1080); EXPECT("trim: another shape is left alone",1920,(int)q[2]);
+            mtl_present_screen(0,0); NSUInteger n[4]={0,0,1952,900}; present_trim(n,1952,900,2868,1320); EXPECT("trim: none without a taller shape",1952,(int)n[2]);
+        }
         mtl_present_screen(0,0);
         // The front end's layout and the mouse follow the same shape, not the crop's (front_picture_shape): a real present of the 5:4 crop
         tex_t st={.magic=MAGIC('T', 'E', 'X', 0), .serial =10002};st.d.width=TW;st.d.height=TH;st.d.depth=st.d.levels=1;st.d.format=NVN_FORMAT_RGBA8;st.d.target=NVN_TEXTURE_TARGET_2D;serial_put(st.serial,sw);

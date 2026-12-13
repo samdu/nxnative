@@ -1259,6 +1259,19 @@ static Class DuoHarnessInstallReservedRegionProbe(UIView *view) API_AVAILABLE(io
     }
 }
 
+// A picture under 1 % off the screen's shape covers it (the present crops the rest), and a view over the whole screen draws at the panel's own pixels
+- (void)testAPictureCloseToTheScreensShapeCoversItAtThePanelsPixels {
+    CGRect more = CGRectMake(0, 0, 1408, 970);   // an 11-inch M4 iPad Pro at More Space
+    XCTAssertTrue(CGRectEqualToRect(dm_aspect_fit(more, 1920.0 / 1320), more));
+    XCTAssertFalse(CGRectEqualToRect(dm_aspect_fit(more, DM_PICTURE_16_9), more));
+    UIViewController *root = [self harnessRootViewController]; [root.view layoutIfNeeded];
+    UIView *game = [root valueForKey:@"game"]; UIScreen *screen = root.view.window.windowScene.screen;
+    CGRect was = game.frame; game.frame = screen.bounds; [game setNeedsLayout]; [game layoutIfNeeded];
+    CGSize d = ((CAMetalLayer *)game.layer).drawableSize, n = screen.nativeBounds.size;
+    XCTAssertEqual(MAX(d.width, d.height), MAX(n.width, n.height)); XCTAssertEqual(MIN(d.width, d.height), MIN(n.width, n.height));
+    game.frame = was; [game setNeedsLayout]; [game layoutIfNeeded];
+}
+
 - (void)testGameViewDrawableHonoursAPixelCap {
     UIViewController *root = [self harnessRootViewController];
     [root.view layoutIfNeeded];
