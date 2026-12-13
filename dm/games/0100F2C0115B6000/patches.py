@@ -779,6 +779,32 @@ def screen_shape(ctx):
         emit(w)
     emit(0x121c0109); emit(B(here(), 0x5930f4))
     fs_put(0x5930f0, [B(0x5930f0, start)], 'Pane::Calculate: a root laid out for the other screen shape is computed again, with everything below it')
+    # The pre-rendered cutscenes' draw (the movie player's, main+0x2b43714): Ocarina of Time's stub (its patches.py, movie draw), the same code here. The sead::Viewport at x29 - 0x60
+    # (min x, y at +0x8, +0xc, max x, y at +0x10, +0x14) is the whole frame buffer, so the 16:9 movie filled the taller picture (iPhone Duo: 1.24 times too tall). While the shape
+    # is on, a rect taller than 16:9 becomes 16:9 about its centre before main+0x6a44 applies it. x16, x17 and s0-s7 are free there
+    fs_site(0x2b43714, '69a241a9')   # ldp x9,x8,[x19,#0x18]
+    start = here(); emit(0xa941a269); emit(ADRP(16, here(), FS_STATE_OFF))
+    for w in (0xb9405a11, 0x34000271, 0xd10183b1,                                 # ldr w17,[x16,#0x58] (0 = 16:9, or a TV); cbz w17,out; sub x17,x29,#0x60
+              0x2d410620, 0x2d420e22, 0x1e203844, 0x1e213865,                     # ldp s0,s1,[x17,#8]; ldp s2,s3,[x17,#0x10]; s4 = width, s5 = height
+              0x52a7e210, 0x1e270206, 0x1e260886, 0x1e2620a0, 0x5400012d,         # s6 = width x 9/16; fcmp s5,s6; b.le out
+              0x1e2638a7, 0x52a7e010, 0x1e270204, 0x1e2408e7, 0x1e272821, 0x1e273863,   # s7 = half the rest; s1 += s7; s3 -= s7
+              0xbd000e21, 0xbd001623):                                            # str s1,[x17,#0xc]; str s3,[x17,#0x14]
+        emit(w)
+    emit(B(here(), 0x2b43718))   # out
+    fs_put(0x2b43714, [B(0x2b43714, start)], 'Pre-rendered cutscene viewport kept 16:9 about its centre on a taller screen')
+    # Recall's cursor: main+0x1cfca60 turns it into a position (0 to 1 across and down the screen), which goes both to the reticle (a pane, drawn in the 16:9 band) and to the
+    # request for the object under it (main+0x1bd0ce4 begins one, +0x1bd0dac moves it; its x and y at +0x684 and +0x688, the player object). A compute shader reads the picture's
+    # objects there (constants written at main+0x76ac18), and the picture is the taller one: away from the middle it looked k times as far up or down as the reticle was drawn
+    # (Mac, 4:3: the reticle on a dropped sword found nothing, a quarter of the way back to the middle found it). The request takes 0.5 + (y - 0.5) / k; the reticle keeps its
+    # own. The other caller of +0x1bd0ce4 (main+0x2415934) asks for the middle, the same either way. s1, s2, x16 and x17 are free at both
+    for site, orig, load in ((0x1bd0d74, '600640bd', 0xbd400660), (0x1bd0db4, '200440bd', 0xbd400420)):   # ldr s0,[x19,#4] / [x1,#4]
+        fs_site(site, orig)
+        start = here(); emit(load); emit(ADRP(16, here(), FS_STATE_OFF))
+        for w in (0xb9405a11, 0x34000011 | 6 << 5,                             # ldr w17,[x16,#0x58]; cbz w17,back (16:9, or a TV)
+                  0xbd405e01, 0x1e2c1002, 0x1e223800, 0x1e211800, 0x1e222800):   # s1 = k (state +0x5c); s0 = (s0 - 0.5) / k + 0.5
+            emit(w)
+        emit(B(here(), site + 4))
+        fs_put(site, [B(site, start)], 'Recall looks for an object where its reticle is drawn on a taller screen')
     # The layout's own recomputation of a subtree's matrices outside Calculate (main+0x10d8130, recursive: a dirty pane's matrix through main+0x10d7538 at +0x10d816c,
     # x20 the pane, then its children), which clears the dirty flag: without the shift here a pane it reached stayed in the 16:9 band, Calculate no longer recomputing it
     # (the pause menu's top and bottom walls, P_ImageU_00 / P_ImageD_00 at 480)
