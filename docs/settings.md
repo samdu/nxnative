@@ -82,9 +82,9 @@ Breath of the Wild renders 1280x720 in handheld mode. Docked it renders its worl
 
 ### External display
 
-iPhone and iPad with a [TV or monitor](#tv) on a cable. The size of the picture the app sends to it: **1080p** leaves the enlargement to the TV, and **1080p signal**, the default, does the same on the display's 1080p mode; **1440p** and **4K** have the app scale the picture to that size, with the scaler chosen under [Upscaling](#upscaling), so set that to **MetalFX** for its sharper edges. The size the game renders does not change.
+iPhone and iPad with a [TV or monitor](#tv) on a cable. The size of the picture the app sends to it: **1080p** leaves the enlargement to the TV, and **1080p signal**, the default, does the same on the display's 1080p mode; **4K** has the app scale the picture to that size, with the scaler chosen under [Upscaling](#upscaling), so set that to **MetalFX** for its sharper edges. The size the game renders does not change.
 
-- **Cost:** GPU time, heat and memory, most at 4K. If the frame rate drops, take 1440p, or go back to 1080p.
+- **Cost:** GPU time, heat and memory at 4K. If the frame rate drops, go back to 1080p.
 - **The display decides the limit:** a 1080p monitor, or an adapter that carries only 1080p, gets 1080p whatever the choice. In `Documents/log.txt`, `front end: TV mode` lists the modes the display offers and `front end: the TV's drawable is` the size in use.
 - **1080p signal** also switches the cable to the display's 1920x1080 mode, for a projector or TV that accepts 4K and shows 1080p: with plain **1080p**, iOS can send a 4K signal with the picture enlarged to it, and the display shrinks it again. A display that lists no 1920x1080 mode keeps its signal, and the log says so.
 - **AirPlay stays at 1080p.** The app recognises AirPlay by where the sound goes, so with headphones connected during AirPlay leave this at 1080p, and a TV on a cable whose sound you send to an AirPlay speaker gets 1080p.
@@ -414,7 +414,7 @@ A line like `DM_PRESENT_SNAP=0` in `Documents/env.txt` (in the Files app, under 
 | LAN play | `DM_NETWORK` | `lan`, `off` |
 | Players on this network | `DM_LAN_PEERS` | comma-separated IPv4 addresses on this LAN (`lan` only) |
 | Upscaling | `DM_PRESENT_UPSCALE` | `off`, `metalfx` |
-| External display (iPhone and iPad) | `DM_TV_RES` | `1080`, `1080-signal`, `1440`, `2160` |
+| External display (iPhone and iPad) | `DM_TV_RES` | `1080`, `1080-signal`, `2160` |
 | Game's upscaler | `DM_UPSCALER` | `game`, `metalfx` |
 | HDR | `DM_HDR` | `0` Off, `1` BT.2446, `2` Game's HDR |
 | Texture filtering (Mac, NVN) | `DM_NVN_ANISO` | `0` game default, or `2` to `16` |
