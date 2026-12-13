@@ -1185,7 +1185,7 @@ static Class DuoHarnessInstallReservedRegionProbe(UIView *view) API_AVAILABLE(io
 }
 
 // A TV through the production scene delegate (front_ios.m DmTVSceneDelegate), the test app's own scene standing in for the TV's: the game's view moves to the TV's window at 16:9 and at
-// most 1920 pixels across, docked, the pad keeps the device's screen, and the taller shape is switched off until the TV goes
+// most 1920 pixels across (DM_TV_RES: 2560 or 3840), docked, the pad keeps the device's screen, and the taller shape is switched off until the TV goes
 - (void)testTVTakesThePictureAt1080pAndGivesItBack {
     int duo_harness_shape_wide(void); int dm_opmode(void); void dm_set_opmode(int mode);
     UIViewController *root = [self harnessRootViewController];
@@ -1211,6 +1211,15 @@ static Class DuoHarnessInstallReservedRegionProbe(UIView *view) API_AVAILABLE(io
     [window setNeedsLayout]; [window layoutIfNeeded]; [window.rootViewController.view setNeedsLayout]; [window.rootViewController.view layoutIfNeeded]; [game layoutIfNeeded];
     XCTAssertTrue(CGRectEqualToRect(game.frame, CGRectMake(0, 0, 1920, 1080)), @"16:9 fills the TV: %@", NSStringFromCGRect(game.frame));
     XCTAssertEqualWithAccuracy(metal.drawableSize.width, 1920, 0.5); XCTAssertEqualWithAccuracy(metal.drawableSize.height, 1080, 0.5);
+    // External display (DM_TV_RES), as the in-game menu changes it: the environment first, then dm_setting_live. This window's screen has 2 or 3 pixels to a point, so it can hold 4K
+    bool dm_setting_live(const char *env, const char *value);
+    static const struct { const char *value; CGFloat w, h; } sizes[] = {{"2160", 3840, 2160}, {"1440", 2560, 1440}, {"nonsense", 1920, 1080}, {"1080", 1920, 1080}};
+    XCTAssertTrue(dm_setting_live("DM_TV_RES", NULL));
+    for (int i = 0; i < 4; i++) {
+        setenv("DM_TV_RES", sizes[i].value, 1); dm_setting_live("DM_TV_RES", sizes[i].value);
+        XCTAssertEqualWithAccuracy(metal.drawableSize.width, sizes[i].w, 0.5, @"%s", sizes[i].value); XCTAssertEqualWithAccuracy(metal.drawableSize.height, sizes[i].h, 0.5, @"%s", sizes[i].value);
+    }
+    unsetenv("DM_TV_RES");
     [tv sceneDidDisconnect:root.view.window.windowScene];
     XCTAssertTrue(game.superview == root.view); XCTAssertEqual(duo_harness_shape_wide(), 0); XCTAssertEqual(dm_opmode(), 0);
     shape(1920, 1080); [root.view setNeedsLayout]; [root.view layoutIfNeeded];

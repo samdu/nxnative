@@ -50,7 +50,7 @@ static void front_ios_audio_mute_changed(void);
 static UILabel *front_ios_fps_label(void);
 
 @interface DmGameView : UIView
-@property (nonatomic) CGFloat maxPixelWidth;   // 0: the screen's own pixels; a TV caps the drawable at 1920 across (tv_attach)
+@property (nonatomic) CGFloat maxPixelWidth;   // 0: the screen's own pixels; a TV caps the drawable (tv_max_width)
 @end
 @implementation DmGameView
 + (Class)layerClass { return CAMetalLayer.class; }
@@ -326,18 +326,43 @@ void dm_rotation_set(const char *value) {
 - (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews]; for (UIView *v in self.view.subviews) v.frame = dm_aspect_fit(self.view.bounds, g_picture_aspect); }
 @end
 static UIWindow *g_tv; static int g_tv_mode_was = -1;
+// The most pixels across the picture on a TV: 1920 unless DM_TV_RES (the launcher's External display) asks for 1440 or 2160 lines. The game's picture is 1080p docked, so more is the present's
+// upscale (DM_PRESENT_UPSCALE) in place of the TV's. AirPlay stays at 1920: a 4K drawable showed black on an Apple TV, with the GPU at 60 ms a frame instead of 15. UIKit does not say how a
+// display is connected; the audio route does while the sound goes there too, so AirPlay with headphones on is not recognised. The route can arrive after the scene (tv_resize on its change)
+static BOOL tv_airplay(void) {
+    for (AVAudioSessionPortDescription *p in AVAudioSession.sharedInstance.currentRoute.outputs) if ([p.portType isEqualToString:AVAudioSessionPortAirPlay]) return YES;
+    return NO;
+}
+static CGFloat tv_max_width(void) {
+    const char *e = getenv("DM_TV_RES"); int lines = 1080;
+    if (e && *e) {
+        if (!strcmp(e, "1440") || !strcmp(e, "2160")) lines = atoi(e);
+        else if (strcmp(e, "1080")) LOG("[RED] DM_TV_RES=%s: 1080, 1440 or 2160; keeping 1080", e);
+    }
+    if (lines > 1080 && tv_airplay()) { LOG("front end: the TV is on AirPlay, its picture stays at 1080p (DM_TV_RES=%d is for a cable)", lines); lines = 1080; }
+    return lines * 16 / 9;
+}
 void dm_screen_shape_wide(int wide);   // loader.c: 16:9 while the TV shows a game that draws the device's taller shape (profile screen_aspect live)
 static void tv_attach(void) {
     DmGameView *v = g_root.game; if (!g_tv || !v || v.superview == g_tv.rootViewController.view) return;
-    // at most 1080p: the game renders 1080p docked, and a 4K drawable only adds an upscale and a 4K stream (an AirPlay TV showed black, the GPU went from 15 to 60 ms a frame).
-    // Taken from the picture, not the screen, so a display of another shape still gets the full 1920 pixels across the picture (DmGameView layoutSubviews applies it)
-    v.maxPixelWidth = 1920;
+    // Taken from the picture, not the screen, so a display of another shape still gets all those pixels across the picture (DmGameView layoutSubviews applies it)
+    v.maxPixelWidth = tv_max_width();
     dm_screen_shape_wide(1);   // the present then reports 16:9 and front_picture_shape lays the view out again
     [g_tv.rootViewController.view addSubview:v]; [g_tv.rootViewController.view setNeedsLayout]; [g_root.view setNeedsLayout];   // the phone's pad takes the whole screen
-    CGRect f = dm_aspect_fit(g_tv.bounds, g_picture_aspect); CGFloat scale = MIN(g_tv.windowScene.screen.nativeScale, 1920.0 / MAX(f.size.width, 1));
+    CGRect f = dm_aspect_fit(g_tv.bounds, g_picture_aspect); CGFloat scale = MIN(g_tv.windowScene.screen.nativeScale, v.maxPixelWidth / MAX(f.size.width, 1));
     if (g_tv_mode_was < 0) g_tv_mode_was = dm_opmode();
     dm_set_opmode(1); dm_gamepad_opmode_changed();
     LOG("front end: TV connected (%.0fx%.0f points), the picture moves there at %.0fx%.0f, console mode", g_tv.bounds.size.width, g_tv.bounds.size.height, f.size.width * scale, f.size.height * scale);
+    UIScreen *s = g_tv.windowScene.screen; NSMutableArray<NSString *> *modes = [NSMutableArray array];   // what the display takes: a picture above 1080p needs a mode above it
+    for (UIScreenMode *m in s.availableModes) [modes addObject:[NSString stringWithFormat:@"%.0fx%.0f", m.size.width, m.size.height]];
+    LOG("front end: TV mode %.0fx%.0f (preferred %.0fx%.0f, scale %.2f, %ld Hz), modes %s", s.currentMode.size.width, s.currentMode.size.height, s.preferredMode.size.width, s.preferredMode.size.height,
+        s.nativeScale, (long)s.maximumFramesPerSecond, [modes componentsJoinedByString:@" "].UTF8String);
+}
+static void tv_resize(void) {   // main thread: the setting or the audio route changed while the TV shows the game
+    DmGameView *v = g_root.game; if (!g_tv || !v || v.superview != g_tv.rootViewController.view) return;
+    CGFloat w = tv_max_width(); if (w == v.maxPixelWidth) return;
+    v.maxPixelWidth = w; [v setNeedsLayout]; [v layoutIfNeeded];
+    CGSize d = ((CAMetalLayer *)v.layer).drawableSize; LOG("front end: the TV's picture is now %.0fx%.0f", d.width, d.height);
 }
 static void tv_detach(void) {
     DmGameView *v = g_root.game; g_tv = nil; v.maxPixelWidth = 0; dm_screen_shape_wide(0);
@@ -383,6 +408,7 @@ bool dm_setting_live(const char *env, const char *value) {
         dm_set_opmode(m); dm_gamepad_opmode_changed(); LOG("front end: console mode %s (in-game menu)", m ? "docked" : "handheld");
         return true;
     }
+    if (!strcmp(env, "DM_TV_RES")) { if (value) tv_resize(); return true; }
     if (!strcmp(env, "DM_ROTATION")) { if (value) dm_rotation_set(value); return true; }
     if (!strcmp(env, "DM_SHOW_FPS")) { if (value) [g_root showFPS:atoi(value) != 0]; return true; }
     if (!strcmp(env, "DM_TOUCH_HAPTICS")) { if (value) dm_gamepad_touch_feedback(atoi(value) != 0); return true; }
@@ -924,6 +950,7 @@ static void front_ios_audio_watch(void) {
         BOOL moved = previous ? !front_ios_same_outputs(previous.outputs, session.currentRoute.outputs)
                               : reason != AVAudioSessionRouteChangeReasonCategoryChange;
         if (!moved && reason == AVAudioSessionRouteChangeReasonCategoryChange) return;
+        tv_resize();   // AirPlay or a cable (tv_max_width)
         int old_channels = dm_audio_route();
         front_ios_audio_channels(session);
         if (moved || (session.outputNumberOfChannels >= 6 ? 6 : 2) != old_channels) {
