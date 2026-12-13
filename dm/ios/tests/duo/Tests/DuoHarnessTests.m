@@ -263,6 +263,12 @@ static Class DuoHarnessInstallReservedRegionProbe(UIView *view) API_AVAILABLE(io
 
 #endif
 
+@interface DuoFakeScreenMode : NSObject
+@property (nonatomic) CGSize size;
+@end
+@implementation DuoFakeScreenMode
+@end
+
 @interface DuoHarnessTests : XCTestCase
 @property (nonatomic, strong) id savedLayout;
 @property (nonatomic, strong) id savedMenuPosition;
@@ -1213,9 +1219,9 @@ static Class DuoHarnessInstallReservedRegionProbe(UIView *view) API_AVAILABLE(io
     XCTAssertEqualWithAccuracy(metal.drawableSize.width, 1920, 0.5); XCTAssertEqualWithAccuracy(metal.drawableSize.height, 1080, 0.5);
     // External display (DM_TV_RES), as the in-game menu changes it: the environment first, then dm_setting_live. This window's screen has 2 or 3 pixels to a point, so it can hold 4K
     bool dm_setting_live(const char *env, const char *value);
-    static const struct { const char *value; CGFloat w, h; } sizes[] = {{"2160", 3840, 2160}, {"1440", 2560, 1440}, {"nonsense", 1920, 1080}, {"1080", 1920, 1080}};
+    static const struct { const char *value; CGFloat w, h; } sizes[] = {{"2160", 3840, 2160}, {"1440", 2560, 1440}, {"nonsense", 1920, 1080}, {"1080-signal", 1920, 1080}, {"1080", 1920, 1080}};
     XCTAssertTrue(dm_setting_live("DM_TV_RES", NULL));
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         setenv("DM_TV_RES", sizes[i].value, 1); dm_setting_live("DM_TV_RES", sizes[i].value);
         XCTAssertEqualWithAccuracy(metal.drawableSize.width, sizes[i].w, 0.5, @"%s", sizes[i].value); XCTAssertEqualWithAccuracy(metal.drawableSize.height, sizes[i].h, 0.5, @"%s", sizes[i].value);
     }
@@ -1224,6 +1230,15 @@ static Class DuoHarnessInstallReservedRegionProbe(UIView *view) API_AVAILABLE(io
     XCTAssertTrue(game.superview == root.view); XCTAssertEqual(duo_harness_shape_wide(), 0); XCTAssertEqual(dm_opmode(), 0);
     shape(1920, 1080); [root.view setNeedsLayout]; [root.view layoutIfNeeded];
     dm_set_opmode(mode);
+}
+
+// External display's 1080p signal (DM_TV_RES=1080-signal) takes the display's 1920x1080 mode, never one that shares only a side, and none when it lists none. No simulator has such a display
+- (void)testTheTVSignalTakesOnlyA1080pMode {
+    UIScreenMode *dm_tv_mode_1080(NSArray<UIScreenMode *> *modes);
+    DuoFakeScreenMode *(^mode)(CGFloat, CGFloat) = ^(CGFloat w, CGFloat h) { DuoFakeScreenMode *m = [DuoFakeScreenMode new]; m.size = CGSizeMake(w, h); return m; };
+    DuoFakeScreenMode *hd = mode(1920, 1080);
+    XCTAssertEqual((id)dm_tv_mode_1080((id)@[mode(720, 480), mode(1920, 1200), hd, mode(3840, 2160)]), hd);
+    XCTAssertNil(dm_tv_mode_1080((id)@[mode(1920, 1200), mode(1280, 1080), mode(3840, 2160)]));
 }
 
 - (void)testPictureFillsTheIPads {
