@@ -7,7 +7,8 @@ void dm_thread_service_connect(void) {}   // threads started so far have nothing
 #include <stddef.h>
 #include <sys/wait.h>
 #include <unistd.h>
-void mtl_present_screen(uint32_t w, uint32_t h) { (void)w; (void)h; }   // loader.c: a screen taller than 16:9; no renderer here
+static uint32_t g_ps_w, g_ps_h;
+void mtl_present_screen(uint32_t w, uint32_t h) { g_ps_w = w; g_ps_h = h; }   // loader.c: a screen taller than 16:9; no renderer here
 int dm_guest_file_map_bss(const char *name, void *base, size_t len) { (void)name; (void)base; (void)len; return 0; }
 // 40 fps (loader.c, compiled here): only a stub that takes ticks of 1/120 s (the FRAME_STEP_120 capability in its fixups table) gets it; the loader writes the step's unit (+0x38)
 // for it, 120, at every start, and 0 for every other stub. Elsewhere DM_FPS_TARGET=40 holds 30
@@ -31,6 +32,30 @@ static void fps_40(void) {
     m.fstep_t120 = 0; install_fps_state(&m); setenv("DM_FPS_TARGET", "60", 1); dm_fps_state_apply(); assert(page_unit(page) == 0);   // back to a stub in vsyncs: 0 again
     unsetenv("DM_FPS_TARGET"); dm_fps_state = NULL; g_fps_mod = NULL; g_fstep_t120 = 0;
     puts("40 fps only for a stub in ticks of 1/120 s (FRAME_STEP_120), the step's unit in the state page: OK");
+}
+
+// The picture shape on a TV (loader.c dm_screen_shape_wide, profile screen_aspect live): 16:9 and back while the game runs, and a TV connected before the game started
+static void shape_wide(void) {
+    _Alignas(8) uint8_t page[0x100] = {0};
+    module_t m = {.base = page, .size = sizeof page}; strcpy(m.name, "main"); install_fps_state(&m);
+    uint32_t oh;
+    unsetenv("DM_SCREEN_ASPECT"); dm_fps_state_apply(); dm_screen_shape_wide(1);
+    assert(!page_target(page + 0x58) && !g_ps_h); dm_screen_shape_wide(0); assert(!page_target(page + 0x58) && !g_ps_h);   // 16:9 from the start: nothing to switch
+    static const struct { const char *a; uint32_t h; } dev[] = {{"1.333", 1440}, {"1.334", 1440}, {"1.432", 1344}, {"1.439", 1344}, {"1.451", DM_GAME_SCREEN_ASPECT_LIVE ? 1320 : 1344}};   // 13-inch iPads, 11-inch ones, the Air
+    for (int i = 0; i < 5; i++) {
+        setenv("DM_SCREEN_ASPECT", dev[i].a, 1); dm_fps_state_apply(); memcpy(&oh, page + 0x48, 4);
+        float r = page_target(page + 0x58), s = page_target(page + 0x80);
+        assert(oh == dev[i].h && g_ps_w == 1920 && g_ps_h == oh && r == 1920.0f / (float)oh && s == (float)(oh * 2 / 3) / 2 - 360.0f);
+        dm_screen_shape_wide(1); memcpy(&oh, page + 0x48, 4);
+        if (DM_GAME_SCREEN_ASPECT_LIVE) assert(oh == dev[i].h && !page_target(page + 0x58) && !page_target(page + 0x80) && !g_ps_w && !g_ps_h);   // the swapchain keeps its size
+        else assert(page_target(page + 0x58) == r && g_ps_h == oh);
+        dm_screen_shape_wide(0); assert(page_target(page + 0x58) == r && page_target(page + 0x80) == s && g_ps_w == 1920 && g_ps_h == oh);
+    }
+    dm_screen_shape_wide(1); dm_fps_state_apply();   // the TV was there first
+    if (DM_GAME_SCREEN_ASPECT_LIVE) assert(!page_target(page + 0x58) && !page_target(page + 0x80) && !g_ps_h);
+    dm_screen_shape_wide(0); assert(page_target(page + 0x58) > 1.3f && g_ps_h == dev[4].h);
+    unsetenv("DM_SCREEN_ASPECT"); dm_fps_state = NULL; g_fps_mod = NULL; g_shape_h = 0;
+    puts("a taller picture shape turns 16:9 for a TV and back (screen_aspect live): OK");
 }
 
 static void fps_variable(void) {
@@ -188,7 +213,7 @@ static void rtld_manual_lookup(void) {
 }
 
 int main(void) {
-    fps_40();
+    fps_40(); shape_wide();
     fps_variable();
     alias_cuts();
     fps_cut_mode_test();

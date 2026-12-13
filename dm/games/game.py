@@ -276,6 +276,8 @@ def header_one(g):
     ups = upscaler_keys(g)   # the game's own upscaler shaders, which DM_UPSCALER=metalfx (the launcher's Game's upscaler) replaces with MetalFX's spatial scaler (nvn_mtl.m up_mfx_encode)
     dbr = g.get('draw_barriers', 'full')   # how draw passes are ordered (nvn_mtl.m barrier_game): full = each waits for all earlier GPU work, game = by the game's own barriers, so vertex work overlaps the previous pass's fragments
     if dbr not in ('full', 'game'): sys.exit(f'{g.id}: draw_barriers must be full or game: {dbr}')
+    sa = g.get('screen_aspect', 'off')   # live: every stub reads the state page at each use, so the shape can turn 16:9 and back while the game runs (a TV: loader.c dm_screen_shape_wide)
+    if sa not in ('off', 'on', 'live'): sys.exit(f'{g.id}: screen_aspect must be off, on or live: {sa}')
     om = g.get('op_mode', 'console')   # the operation mode reported at start (hle_oe.c dm_opmode; DM_OPMODE overrides): console = docked, handheld = touch screen in use (Super Mario Galaxy's pointer)
     if om not in ('console', 'handheld'): sys.exit(f'{g.id}: op_mode must be console or handheld: {om}')
     if pl == 'touch' and om != 'handheld': sys.exit(f'{g.id}: pad_layout touch needs op_mode handheld (the touch screen reaches the game only in handheld mode)')
@@ -316,7 +318,8 @@ def header_one(g):
          f'#define DM_GAME_SNOWDROP_LARGE {sp_mb[0] << 20:#x}ull',   # Snowdrop three-pool compact layout in bytes when alias_room() < 12 GB (hle_svc.c snowdrop_pools)
          f'#define DM_GAME_SNOWDROP_512K {sp_mb[1] << 20:#x}ull',
          f'#define DM_GAME_SNOWDROP_64K {sp_mb[2] << 20:#x}ull',
-         f'#define DM_GAME_SCREEN_ASPECT {("off", "on").index(g.get("screen_aspect", "off"))}',   # stubs that follow a screen taller than 16:9 (DM_SCREEN_ASPECT): off / on
+         f'#define DM_GAME_SCREEN_ASPECT {int(sa != "off")}',   # stubs that follow a screen taller than 16:9 (DM_SCREEN_ASPECT): off / on, live
+         f'#define DM_GAME_SCREEN_ASPECT_LIVE {int(sa == "live")}',
          f'#define DM_GAME_DISPLAY_VERSIONS {vers}',
          f'#define DM_GAME_PRESENT_DISPLAY {int(pi == "display")}',
          f'#define DM_GAME_CORE_PREEMPT {int(cp == "on")}',

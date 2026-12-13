@@ -99,6 +99,10 @@ uint32_t dm_player_npad(int player) { return player == 0 ? 0x20 : (uint32_t)play
 static int g_opmode;   // handheld, until a test or the in-game menu docks it
 int dm_opmode(void) { return g_opmode; }
 void dm_set_opmode(int mode) { g_opmode = mode; }
+static int g_shape_wide;   // loader.c: the picture's shape while a TV shows it
+void dm_screen_shape_wide(int wide) { g_shape_wide = wide; }
+int duo_harness_shape_wide(void) { return g_shape_wide; }
+void dm_mods_env(void) {}   // ModsFolder.m
 static int g_rumble = 1;
 void dm_haptics_set_enabled(int on) { g_rumble = on; }
 int duo_harness_rumble(void) { return g_rumble; }

@@ -39,10 +39,25 @@ static inline __attribute__((always_inline)) void rec(const char *pane, const fl
 #define REC(a) do { } while (0)
 #endif
 
+// The shape turned 16:9 while the game runs (a TV: loader.c dm_screen_shape_wide, st[0] = 0, st[1] kept). A pane computed again is in place by itself; one whose matrix is kept
+// (flags +0x58 bit 6) holds what it was given, so it is taken back here: a grown Capture's height, a stretch, a move. Rounded, which clears the tag
+static inline float rnd(float x, float s) { return (float)(int)(x * s + (x < 0 ? -0.5f : 0.5f)) / s; }
+static inline __attribute__((always_inline)) void undo(char *pane, float k) {
+    float *g = (float *)(pane + 0x70), *h = (float *)(pane + 0x54), d = 540 * (k - 1), gh = fab(*h * g[5]), was = gh < 1080 * k - 1 ? gh - 2 * d : gh / k;
+    if (!(pane[0x58] & 0x40) || !(gh > 0)) return;
+    if ((bits(*h) & 0x3ff) == 0x2a5) *h = rnd(*h * (was / gh), 4);
+    else if (stretched(g)) { float q = was / gh; g[4] *= q; g[5] = rnd(g[5] * q, 4096); g[6] *= q; g[7] *= q; }
+    else if (carries(pane)) g[7] = rnd(g[7] + (g[7] > 0 ? -d : d), 4);
+}
+
 void duo_calc(char *pane, const float *st) {
     const float u = 1.5f;   // the 1920x1080 space against st's 720 one
-    float d = st[0] * u; if (d == 0) return;
+    float d = st[0] * u;
+    if (d == 0) { if (st[1] > 1) undo(pane, st[1]); return; }
     float *g = (float *)(pane + 0x70);
+    // a root's global z carries the tag: laid out for the taller screen. Pane::Calculate recomputes a root, and with it everything below, when that is no longer the shape
+    // (patches.py, main+0x5930f0). In z, which the 2D does not use, it changes no picture
+    if (!parent(pane)) g[11] = tagged(g[11]);
     float gw = fab(f(pane, 0x50) * g[0]), gh = fab(f(pane, 0x54) * g[5]);
     int leaf = *(char *const *)(pane + 0x28) == pane + 0x20;   // no children: a stretch is not inherited
     // a full-screen background (as wide as the screen, centred, at least 810 tall), or a piece as tall as the 16:9 space at any width (the pause menu's side frames,

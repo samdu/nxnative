@@ -665,6 +665,27 @@ static int g_fps_cut_active;
 int dm_fps_cut_active(void) { return g_fps_cut_active; }
 // The settings in the state page, written when the game starts (main.c, after host loading): on iOS the loading runs at app launch, before the launcher has set DM_FPS_TARGET and
 // DM_RENDER_SCALE (Launcher.swift), and nothing reads the page before the game runs
+// The taller picture shape while a 16:9 TV shows the game (front_ios.m tv_attach), for a profile whose stubs read the state page at every use (screen_aspect live). The game sized
+// its swapchain at start, so that stays 1920 x the taller height; with the ratio (+0x58) and the HUD's shift (+0x80) at 0 every stub draws as on a Switch, 16:9 over the whole
+// buffer, and the present, with no taller shape set, shows it squeezed back to 16:9 (nvn_mtl.m present_shape): the right proportions, with more rows than the TV has. Called
+// before the host wrote the page (a TV connected while the launcher showed), the choice waits in g_shape_wide for dm_fps_state_apply
+static _Atomic int g_shape_wide;
+static uint32_t g_shape_h; static float g_shape_ratio, g_shape_shift;   // the taller shape's values; height 0 = 16:9 from the start
+static void shape_put(void) {
+    extern void mtl_present_screen(uint32_t w, uint32_t h);
+    int wide = g_shape_wide; uint32_t ratio, shift;
+    float r = wide ? 0 : g_shape_ratio, s = wide ? 0 : g_shape_shift;
+    memcpy(&ratio, &r, 4); memcpy(&shift, &s, 4);
+    __atomic_store_n((uint32_t *)(dm_fps_state + 0x80), shift, __ATOMIC_RELAXED);
+    __atomic_store_n((uint32_t *)(dm_fps_state + 0x58), ratio, __ATOMIC_RELEASE);
+    mtl_present_screen(wide ? 0 : 1920, wide ? 0 : g_shape_h);
+    LOG("%s: screen shape: %s", g_fps_mod, wide ? "16:9 for the TV (the taller buffer squeezed to it)" : "the device's own");
+}
+void dm_screen_shape_wide(int wide) {
+    if (!DM_GAME_SCREEN_ASPECT_LIVE || g_shape_wide == !!wide) return;
+    g_shape_wide = !!wide;
+    if (dm_fps_state && g_shape_h) shape_put();
+}
 void dm_fps_state_apply(void) {
     // Set the startup interval or runtime 60 fps cut mode after the launcher's settings are in place.
     g_fps_cut_active = 0;
@@ -723,7 +744,8 @@ void dm_fps_state_apply(void) {
         char *end; float a = strtof(as, &end);
         if (end == as || *end || !(a >= 1.3f && a < 1.77f)) LOG("[RED] DM_SCREEN_ASPECT=%s: a width / height from 1.3 to 1.77; keeping 16:9", as);
         else {
-            uint32_t oh = (uint32_t)(1920.0f / a / 48.0f + 0.5f) * 48, lh = oh * 2 / 3; float lf = (float)lh;
+            uint32_t step = DM_GAME_SCREEN_ASPECT_LIVE ? 24 : 48;   // 24 (1080 is one of its multiples) comes closer to an 11-inch M4 iPad Pro's 1.451: 1920x1320; the other profiles were checked in steps of 48
+            uint32_t oh = (uint32_t)(1920.0f / a / (float)step + 0.5f) * step, lh = oh * 2 / 3; float lf = (float)lh;
             memcpy(dm_fps_state + 0x48, &oh, 4); memcpy(dm_fps_state + 0x4c, &lh, 4); memcpy(dm_fps_state + 0x50, &lf, 4);
             extern void mtl_present_screen(uint32_t w, uint32_t h); mtl_present_screen(1920, oh);   // the picture's shape for a texture that follows it (nvn_mtl.m present_shape)
             const char *ms = getenv("DM_SCREEN_ASPECT_SITES"); uint32_t mask = ms ? (uint32_t)strtoul(ms, NULL, 0) : 0xffffffffu;   // the stubs of the game's own conversions, one bit each (+0x54)
@@ -749,6 +771,8 @@ void dm_fps_state_apply(void) {
             memcpy(dm_fps_state + 0x80, anc, sizeof anc);
             LOG("%s: screen shape: HUD moves out by %.0f (edge %.0f, listed widgets %.0f), panes %.0fx%.0f or larger stretched %.3f", g_fps_mod, anc[0], anc[2], anc[3], anc[4], anc[5], anc[1]);
             LOG("%s: screen shape %.3f: output 1920x%u, layout 1280x%u (DM_SCREEN_ASPECT; only builds with screen-shape stubs follow it)", g_fps_mod, a, oh, lh);
+            g_shape_ratio = r; g_shape_shift = anc[0]; g_shape_h = oh;
+            if (g_shape_wide) shape_put();   // a TV was connected before the game started
         }
     }
     char cap[32]; snprintf(cap, sizeof cap, ", capped at %d fps", t);

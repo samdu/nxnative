@@ -1184,6 +1184,51 @@ static Class DuoHarnessInstallReservedRegionProbe(UIView *view) API_AVAILABLE(io
     dm_setting_live("DM_SHOW_FPS", "0"); XCTAssertTrue(fps.hidden);
 }
 
+// A TV through the production scene delegate (front_ios.m DmTVSceneDelegate), the test app's own scene standing in for the TV's: the game's view moves to the TV's window at 16:9 and at
+// most 1920 pixels across, docked, the pad keeps the device's screen, and the taller shape is switched off until the TV goes
+- (void)testTVTakesThePictureAt1080pAndGivesItBack {
+    int duo_harness_shape_wide(void); int dm_opmode(void); void dm_set_opmode(int mode);
+    UIViewController *root = [self harnessRootViewController];
+    UIView *game = [root valueForKey:@"game"], *pad = [root valueForKey:@"pad"];
+    CAMetalLayer *metal = (CAMetalLayer *)game.layer;
+    [root.view layoutIfNeeded];
+    int mode = dm_opmode(); dm_set_opmode(0);
+    void (^shape)(int, int) = ^(int w, int h) {
+        front_picture_shape(w, h);
+        XCTestExpectation *applied = [self expectationWithDescription:@"shape applied"];
+        dispatch_async(dispatch_get_main_queue(), ^{ [applied fulfill]; });
+        [self waitForExpectations:@[applied] timeout:2];
+    };
+    shape(1920, 1320);   // an 11-inch M4 iPad Pro's
+    id<UIWindowSceneDelegate> tv = [NSClassFromString(@"DmTVSceneDelegate") new];
+    [tv scene:root.view.window.windowScene willConnectToSession:root.view.window.windowScene.session options:(id)NSNull.null];
+    UIWindow *window = tv.window;
+    XCTAssertTrue(game.window == window, @"The picture is on the TV");
+    XCTAssertTrue(pad.window == root.view.window, @"The controls stay on the device");
+    XCTAssertEqual(duo_harness_shape_wide(), 1); XCTAssertEqual(dm_opmode(), 1);
+    shape(1920, 1080);   // what the present then reports
+    window.frame = CGRectMake(0, 0, 1920, 1080);
+    [window setNeedsLayout]; [window layoutIfNeeded]; [window.rootViewController.view setNeedsLayout]; [window.rootViewController.view layoutIfNeeded]; [game layoutIfNeeded];
+    XCTAssertTrue(CGRectEqualToRect(game.frame, CGRectMake(0, 0, 1920, 1080)), @"16:9 fills the TV: %@", NSStringFromCGRect(game.frame));
+    XCTAssertEqualWithAccuracy(metal.drawableSize.width, 1920, 0.5); XCTAssertEqualWithAccuracy(metal.drawableSize.height, 1080, 0.5);
+    [tv sceneDidDisconnect:root.view.window.windowScene];
+    XCTAssertTrue(game.superview == root.view); XCTAssertEqual(duo_harness_shape_wide(), 0); XCTAssertEqual(dm_opmode(), 0);
+    shape(1920, 1080); [root.view setNeedsLayout]; [root.view layoutIfNeeded];
+    dm_set_opmode(mode);
+}
+
+- (void)testPictureFillsTheIPads {
+    // each iPad's landscape points, and the picture loader.c makes for its shape (1920 x a multiple of 24)
+    static const struct { const char *name; CGFloat w, h, rows; } pads[] = {
+        {"iPad Air 10.9 (M1)", 1180, 820, 1344}, {"iPad Pro 11 (M1)", 1194, 834, 1344}, {"iPad Pro 12.9 (M1)", 1366, 1024, 1440},
+        {"iPad Pro 11 (M4)", 1210, 834, 1320}, {"iPad Pro 13 (M4)", 1376, 1032, 1440}};
+    for (int i = 0; i < 5; i++) {
+        CGRect b = CGRectMake(0, 0, pads[i].w, pads[i].h);
+        CGRect g = dm_layout(b, dm_game_safe_insets(b, UIEdgeInsetsMake(0, 0, 20, 0), NO), NO, CGRectNull, 1920 / pads[i].rows).game;
+        XCTAssertGreaterThan(g.size.width * g.size.height / (b.size.width * b.size.height), 0.99, @"%s: %@", pads[i].name, NSStringFromCGRect(g));
+    }
+}
+
 - (void)testGameViewDrawableHonoursAPixelCap {
     UIViewController *root = [self harnessRootViewController];
     [root.view layoutIfNeeded];
