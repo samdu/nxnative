@@ -27,6 +27,7 @@ static inline UIEdgeInsets dm_game_safe_insets(CGRect bounds, UIEdgeInsets inset
 static inline CGRect dm_aspect_fit(CGRect b, CGFloat aspect) {
     CGFloat w = b.size.width, h = b.size.height;
     if (w <= 0 || h <= 0 || aspect <= 0) return CGRectZero;
+    if (fabs((w / h) / aspect - 1) < 0.01) return b;   // the present fills a canvas this close to the picture's shape (nvn_mtl.m present_viewport, present_trim): no line of black
     if (w / h > aspect) w = h * aspect; else h = w / aspect;
     return CGRectMake(floor(CGRectGetMidX(b) - w / 2), floor(CGRectGetMidY(b) - h / 2), w, h);
 }

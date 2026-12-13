@@ -32921,11 +32921,19 @@ static int present_crop_rect(id<MTLTexture> src, const int crop[4], NSUInteger r
     }
     r[0] = crop[0]; r[1] = crop[1]; r[2] = crop[2]; r[3] = crop[3]; return 1;
 }
+// A taller picture (DM_SCREEN_ASPECT) whose shape is under 1 % off the canvas's fills it (present_viewport): the longer side loses its edges here, so the picture is cropped by a few
+// columns or rows rather than stretched. The game's height is a multiple of 24, so it seldom is the screen's shape to the pixel (1920x1320 on 2420x1668 loses 5 columns)
+static void present_trim(NSUInteger r[4], double pw, double ph, double dw, double dh) {
+    if (!atomic_load(&g_screen_shape) || pw <= 0 || ph <= 0 || dw <= 0 || dh <= 0) return;
+    double f = (dw / dh) / (pw / ph); if (f == 1 || fabs(f - 1) >= 0.01) return;
+    int a = f < 1 ? 0 : 1; NSUInteger keep = (NSUInteger)llround(r[a + 2] * (f < 1 ? f : 1 / f));
+    r[a] += (r[a + 2] - keep) / 2; r[a + 2] = keep;
+}
 static int present_encode(id<MTLCommandBuffer> cb, id<MTLTexture> src, id<MTLTexture> dst, const int crop[4]) {
     NSUInteger r[4]; if (!present_crop_rect(src, crop, r)) return 0;
     double dw = dst.width, dh = dst.height, pw, ph;
     present_shape(src, crop, &pw, &ph);
-    MTLViewport vp = present_viewport(pw, ph, dw, dh);
+    MTLViewport vp = present_viewport(pw, ph, dw, dh); present_trim(r, pw, ph, dw, dh);
     NSUInteger cx = r[0], cy = r[1], cw = r[2], ch = r[3];
     static uint64_t last_crop[8]; uint64_t meta[8] = {src.width, src.height, cx, cy, cw, ch, dst.width, dst.height};
     if (memcmp(meta, last_crop, sizeof meta)) { memcpy(last_crop, meta, sizeof meta);
@@ -33338,7 +33346,7 @@ static int present_encode_m4(id<MTL4CommandBuffer> cb, id<MTLTexture> src, id<MT
     id<MTLRenderPipelineState> ps = present_pipeline(dst.pixelFormat, route);
     double dw = dst.width, dh = dst.height, pw, ph;
     present_shape(src, crop, &pw, &ph);
-    MTLViewport vp = present_viewport(pw, ph, dw, dh);
+    MTLViewport vp = present_viewport(pw, ph, dw, dh); present_trim(r, pw, ph, dw, dh);
     int full = vp.originX == 0 && vp.originY == 0 && vp.width == dw && vp.height == dh;
     int flipped = t_present_origin_ll, wrote = 0;
     static int direct_ok = -1; if (direct_ok < 0) { const char *e = getenv("DM_FX_DIRECT"); direct_ok = !(e && !strcmp(e, "0")); }

@@ -77,8 +77,13 @@ static UILabel *front_ios_fps_label(void);
     if (self.maxPixelWidth > 0) scale = MIN(scale, self.maxPixelWidth / MAX(self.bounds.size.width, 1));
     l.contentsScale = scale;
     screen_refresh();   // an iPad window moved to another display lays out again (the display scale trait above)
-    CGSize px = CGSizeMake(self.bounds.size.width * l.contentsScale, self.bounds.size.height * l.contentsScale);
-    if (!CGSizeEqualToSize(l.drawableSize, px)) { l.drawableSize = px; dm_fstep_settle(); }
+    CGSize px = CGSizeMake(round(self.bounds.size.width * scale), round(self.bounds.size.height * scale));
+    // Over the whole screen, the panel's own pixels: iOS may lay the screen out larger than the panel (an iPad's More Space: 2816x1940 on 2420x1668) and nativeScale times the points is then a
+    // pixel off. A drawable of the panel's size needs no further scaling (Apple's QA1909)
+    CGSize s = screen.bounds.size, n = screen.nativeBounds.size; if ((s.width > s.height) != (n.width > n.height)) n = CGSizeMake(n.height, n.width);
+    if (screen && self.maxPixelWidth <= 0 && fabs(self.bounds.size.width - s.width) < 0.5 && fabs(self.bounds.size.height - s.height) < 0.5 && fabs(px.width - n.width) <= 4 && fabs(px.height - n.height) <= 4) px = n;
+    if (!CGSizeEqualToSize(l.drawableSize, px)) { l.drawableSize = px; dm_fstep_settle();
+        LOG("front end: drawable %.0fx%.0f (view %.1fx%.1f points, screen %.1fx%.1f points, panel %.0fx%.0f, native scale %.4f)", px.width, px.height, self.bounds.size.width, self.bounds.size.height, s.width, s.height, n.width, n.height, scale); }
 }
 @end
 static void tv_attach(void);
