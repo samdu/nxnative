@@ -1188,6 +1188,10 @@ static Class DuoHarnessInstallReservedRegionProbe(UIView *view) API_AVAILABLE(io
     UILabel *fps = [root valueForKey:@"fps"];
     XCTAssertNotNil(fps); XCTAssertFalse(fps.hidden);
     dm_setting_live("DM_SHOW_FPS", "0"); XCTAssertTrue(fps.hidden);
+    CAMetalLayer *layer = (CAMetalLayer *)game.layer;
+    XCTAssertTrue(dm_setting_live("DM_METAL_HUD", NULL));
+    dm_setting_live("DM_METAL_HUD", "1"); XCTAssertEqualObjects(layer.developerHUDProperties[@"mode"], @"default");
+    dm_setting_live("DM_METAL_HUD", "0"); XCTAssertEqualObjects(layer.developerHUDProperties[@"mode"], @"disabled");
 }
 
 // A TV through the production scene delegate (front_ios.m DmTVSceneDelegate), the test app's own scene standing in for the TV's: the game's view moves to the TV's window at 16:9 and at

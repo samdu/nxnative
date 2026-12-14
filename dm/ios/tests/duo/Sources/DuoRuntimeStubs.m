@@ -140,7 +140,7 @@ void dm_focus_set(int state) { (void)state; }
 void guest_clock_freeze_for(int reason, int on) { (void)reason; (void)on; }
 const char *front_ios_boot_message(void) { return NULL; }
 const char *front_ios_device_check(void) { return NULL; }   // a supported GPU
-bool front_ios_hud_enabled_from_saved_choice(void) { return false; }
+bool front_ios_hud_ready(void) { return true; }
 void dm_cloud_saves_env(void) {}
 unsigned dm_account_users_reload(void) { return 1; }
 int dm_account_parse_user_env(const char *value) { (void)value; return -1; }

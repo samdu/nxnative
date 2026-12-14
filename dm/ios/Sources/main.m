@@ -106,8 +106,8 @@ static void aoc_locate(void) {
 static char g_boot_message[640];
 const char *front_ios_boot_message(void) { return g_boot_message[0] ? g_boot_message : NULL; }
 
-static bool g_hud_enabled_from_saved_choice;
-bool front_ios_hud_enabled_from_saved_choice(void) { return g_hud_enabled_from_saved_choice; }
+static bool g_hud_ready;
+bool front_ios_hud_ready(void) { return g_hud_ready; }
 
 // Why this device cannot run the games: its GPU has no BC texture formats, which the games' textures use and the host does not decompress (dm/gfx/tex/README.md; the A16 and older,
 // GitHub issue #704), so the screen says so instead of Metal aborting at the game's first BC texture. NULL on a supported device. Called by startGame (front_ios.m) once the launcher has set
@@ -227,17 +227,15 @@ static int boot_env(void) {
     dm_session_events_init(doc.fileSystemRepresentation, NULL, 1);   // before program_env so a missing variant or RomFS writes boot_failed
     if (!switches_ok) { dm_session_events_end_boot_failed(); return 0; }
     front_hud_env();   // DM_METAL_HUD from the launch environment or an env file
-    // On the M4 iPad Air, setting MTL_HUD_ENABLED at Play was too late. Apply the saved choice before UIApplicationMain (GitHub issue #840).
-    const char *ignore_saved = getenv("DM_SAVED_CHOICES");
-    if (!getenv("DM_METAL_HUD") && !getenv("MTL_HUD_ENABLED") && (!ignore_saved || strcmp(ignore_saved, "0"))) {
-        id saved = [NSUserDefaults.standardUserDefaults objectForKey:@"launcher.DM_METAL_HUD"];
-        if ([saved isKindOfClass:NSString.class] && [saved isEqualToString:@"1"]) {
-            setenv("DM_METAL_HUD", "1", 0);
-            front_hud_env();
-            unsetenv("DM_METAL_HUD");   // Play still sets the app's HUD choice
-            g_hud_enabled_from_saved_choice = getenv("MTL_HUD_ENABLED") != NULL;
-        }
+    // Metal reads MTL_HUD_ENABLED when the process makes its first device; on the M4 iPad Air, setting it at Play was too late (GitHub issue #840). So it is always set here, and the game's layer
+    // shows or hides the HUD (front_ios.m hud_show): at Play, then from the in-game menu. DM_METAL_HUD=0 or MTL_HUD_ENABLED from the launch environment or an env file leaves it as set
+    if (!getenv("DM_METAL_HUD") && !getenv("MTL_HUD_ENABLED")) {
+        setenv("DM_METAL_HUD", "1", 0);
+        front_hud_env();
+        unsetenv("DM_METAL_HUD");   // Play sets the app's HUD choice
     }
+    const char *hud = getenv("MTL_HUD_ENABLED");
+    g_hud_ready = hud && atoi(hud) != 0;
     // Game language (nn::oe::GetDesiredLanguage, hle_oe.c): the one the IPA was packed with (the NSP script's LANGUAGE / --language → DMLanguage in Info.plist), unless an env file sets DM_LANG
     // (or the launcher, which replaces this default before the game starts)
     NSString *lang = [NSBundle.mainBundle objectForInfoDictionaryKey:@"DMLanguage"];

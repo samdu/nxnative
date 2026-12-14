@@ -36,11 +36,15 @@ void front_ios_boot(void);
 int front_ios_boot_ok(void);
 const char *front_ios_boot_message(void);   // main.m: why a build that keeps the game files off the IPA found none usable (NULL = the generic hint)
 const char *front_ios_device_check(void);   // main.m: why this device cannot run the games (its GPU has no BC textures; NULL = supported)
-bool front_ios_hud_enabled_from_saved_choice(void);   // main.m: the saved choice enabled Metal's HUD at launch
+bool front_ios_hud_ready(void);   // main.m: Metal's HUD was enabled at launch, so the game's layer can show it
 bool dm_show_launcher(void *view_controller, void (*done)(void));   // Launcher.swift: false = no launcher (no dm/launcher.json, or DM_LAUNCHER=0)
 void dm_prewarm_upload_schedule(void);
 
 static CAMetalLayer *g_layer;
+static void hud_show(bool on) {   // Apple's HUD over the game (frame rate, frame and GPU time, memory): DM_METAL_HUD at Play, then the in-game menu
+    g_layer.developerHUDProperties = @{@"mode": on ? @"default" : @"disabled"};
+    LOG("front end: Metal performance HUD %s", on ? "on" : "off");
+}
 static UIWindow *g_tv;   // the TV's window while one is connected (DmTVSceneDelegate)
 static void front_ios_notify_setup(void);
 static void front_ios_notify_ask(void);
@@ -222,8 +226,8 @@ static void launcher_done(void) { [g_root startGame]; }
     dm_prewarm_upload_schedule();
     [self.view addSubview:self.game];
     g_layer = (CAMetalLayer *)self.game.layer;
-    if (getenv("DM_METAL_HUD") && atoi(getenv("DM_METAL_HUD"))) { g_layer.developerHUDProperties = @{@"mode": @"default"}; LOG("front end: Metal performance HUD on (DM_METAL_HUD)"); }   // Apple's HUD over the game: frame rate, frame and GPU time, memory
-    else if (front_ios_hud_enabled_from_saved_choice()) g_layer.developerHUDProperties = @{@"mode": @"disabled"};   // the launcher switched off a HUD enabled by the saved choice
+    const char *hud = getenv("DM_METAL_HUD");
+    if (hud && atoi(hud)) hud_show(true); else if (front_ios_hud_ready()) hud_show(false);
     dm_haptics_apple_init();
     self.pad = dm_gamepad_view(self.view.bounds);
     self.pad.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -462,6 +466,7 @@ bool dm_setting_live(const char *env, const char *value) {
     if (!strcmp(env, "DM_TV_RES")) { if (value) tv_resize(); return true; }
     if (!strcmp(env, "DM_ROTATION")) { if (value) dm_rotation_set(value); return true; }
     if (!strcmp(env, "DM_SHOW_FPS")) { if (value) [g_root showFPS:atoi(value) != 0]; return true; }
+    if (!strcmp(env, "DM_METAL_HUD")) { if (value && front_ios_hud_ready()) hud_show(atoi(value) != 0); return front_ios_hud_ready(); }
     if (!strcmp(env, "DM_TOUCH_HAPTICS")) { if (value) dm_gamepad_touch_feedback(atoi(value) != 0); return true; }
     if (!strcmp(env, "DM_RUMBLE")) { if (value) { dm_haptics_set_enabled(atoi(value) != 0); LOG("front end: game rumble %s (in-game menu)", atoi(value) ? "on" : "off"); } return true; }
     if (!strcmp(env, "DM_AUDIO_MUTE")) {
