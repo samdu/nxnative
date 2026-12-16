@@ -216,7 +216,7 @@ class LauncherSettingsTests(unittest.TestCase):
     def test_iphone_switches_only_on_the_iphone(self):   # the frame-rate counter, touch feedback and menu button are the iOS front end's (front_ios.m, DmGamepad.m)
         ios, mac = build(BOTW, 'nvn'), build(BOTW, 'nvn', 'mac')
         self.assertEqual(build(BOTW, 'nvn', 'ios').keys(), ios.keys())   # ios when unset
-        self.assertEqual(set(ios) - set(mac), {'DM_SHOW_FPS', 'DM_TOUCH_HAPTICS', 'DM_MENU_BUTTON', 'DM_ROTATION', 'DM_VIEWPORT_CUSTOM', 'DM_VIEWPORT_SCALE', 'DM_VIEWPORT_X', 'DM_VIEWPORT_Y'})
+        self.assertEqual(set(ios) - set(mac), {'DM_SHOW_FPS', 'DM_TOUCH_HAPTICS', 'DM_MENU_BUTTON', 'DM_ROTATION', 'DM_TV_RES', 'DM_VIEWPORT_CUSTOM', 'DM_VIEWPORT_SCALE', 'DM_VIEWPORT_X', 'DM_VIEWPORT_Y'})
         menu = ios['DM_MENU_BUTTON']
         self.assertEqual((menu['section'], menu['kind'], menu['default']), ('Controls', 'choice', 'dim'))
         self.assertEqual(menu['options'], [['dim', 'Dimmed'], ['fade', 'Auto-hide'], ['off', 'Off']])
@@ -262,6 +262,7 @@ class LauncherSettingsTests(unittest.TestCase):
                     rows = settings.build(gid, tmp, Path(tmp) / 'control.nacp')['settings']
                     shape = next(row for row in rows if row['env'] == 'DM_SCREEN_ASPECT')
                     self.assertEqual(shape['default'], 'auto')
+                    self.assertEqual(shape['options'], [['device', 'Device'], ['0', 'External'], ['auto', 'Auto']])   # three short choices: one sliding control
 
     def test_malformed_platform_defaults_are_rejected(self):
         for default in ('1|', '|0', '1|0|1'):

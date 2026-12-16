@@ -41,6 +41,7 @@ bool dm_show_launcher(void *view_controller, void (*done)(void));   // Launcher.
 void dm_prewarm_upload_schedule(void);
 
 static CAMetalLayer *g_layer;
+static UIWindow *g_tv;   // the TV's window while one is connected (DmTVSceneDelegate)
 static void front_ios_notify_setup(void);
 static void front_ios_notify_ask(void);
 static void front_ios_power_watch(void);
@@ -50,7 +51,7 @@ static void front_ios_audio_mute_changed(void);
 static UILabel *front_ios_fps_label(void);
 
 @interface DmGameView : UIView
-@property (nonatomic) CGFloat maxPixelWidth;   // 0: the screen's own pixels; a TV caps the drawable at 1920 across (tv_attach)
+@property (nonatomic) CGFloat maxPixelWidth;   // 0: the screen's own pixels; a TV caps the drawable (tv_max_width)
 @end
 @implementation DmGameView
 + (Class)layerClass { return CAMetalLayer.class; }
@@ -76,8 +77,13 @@ static UILabel *front_ios_fps_label(void);
     if (self.maxPixelWidth > 0) scale = MIN(scale, self.maxPixelWidth / MAX(self.bounds.size.width, 1));
     l.contentsScale = scale;
     screen_refresh();   // an iPad window moved to another display lays out again (the display scale trait above)
-    CGSize px = CGSizeMake(self.bounds.size.width * l.contentsScale, self.bounds.size.height * l.contentsScale);
-    if (!CGSizeEqualToSize(l.drawableSize, px)) { l.drawableSize = px; dm_fstep_settle(); }
+    CGSize px = CGSizeMake(round(self.bounds.size.width * scale), round(self.bounds.size.height * scale));
+    // Over the whole screen, the panel's own pixels: iOS may lay the screen out larger than the panel (an iPad's More Space: 2816x1940 on 2420x1668) and nativeScale times the points is then a
+    // pixel off. A drawable of the panel's size needs no further scaling (Apple's QA1909)
+    CGSize s = screen.bounds.size, n = screen.nativeBounds.size; if ((s.width > s.height) != (n.width > n.height)) n = CGSizeMake(n.height, n.width);
+    if (screen && self.maxPixelWidth <= 0 && fabs(self.bounds.size.width - s.width) < 0.5 && fabs(self.bounds.size.height - s.height) < 0.5 && fabs(px.width - n.width) <= 4 && fabs(px.height - n.height) <= 4) px = n;
+    if (!CGSizeEqualToSize(l.drawableSize, px)) { l.drawableSize = px; dm_fstep_settle();
+        LOG("front end: drawable %.0fx%.0f (view %.1fx%.1f points, screen %.1fx%.1f points, panel %.0fx%.0f, native scale %.4f)", px.width, px.height, self.bounds.size.width, self.bounds.size.height, s.width, s.height, n.width, n.height, scale); }
 }
 @end
 static void tv_attach(void);
@@ -192,14 +198,17 @@ static void launcher_done(void) { [g_root startGame]; }
     front_hud_env();   // apply the Play selection before the device check and game view (GitHub issue #840)
     const char *dev = front_ios_device_check();
     if (dev) { dm_session_events_end_boot_failed(); [self showHint:[NSString stringWithFormat:@"This device is not supported.\n%s", dev]]; return; }   // the host does not start
-    {   // Picture shape "auto" (the launcher's Match screen): the app window's own shape when it is taller than 16:9 (an iPad's 4:3, an unfolded iPhone Duo's 1.43:1; loader.c
+    {   // Picture shape "device" (the launcher's Device): the app window's own shape when it is taller than 16:9 (an iPad's 4:3, an unfolded iPhone Duo's 1.43:1; loader.c
         // takes 1.3 to 1.77), else 16:9. The window's, not the screen's: on an iPad under Stage Manager or Split View the app does not fill the screen. Resolved here, before the
         // host writes the state page (main.c dm_fps_state_apply)
+        // "auto" is that too, unless a TV is already connected, which takes 16:9: the game sizes its frame once, at start, and a taller one is squeezed for the TV (tv_attach). Unplugged, the device shows 16:9 until the next start
         const char *a = getenv("DM_SCREEN_ASPECT");
-        if (a && !strcmp(a, "auto")) {
+        if (a && !strcmp(a, "auto") && g_tv) { setenv("DM_SCREEN_ASPECT", "0", 1); LOG("front end: picture shape auto: a TV is connected → DM_SCREEN_ASPECT=0"); }
+        else if (a && (!strcmp(a, "auto") || !strcmp(a, "device"))) {
             CGSize sz = self.view.window ? self.view.window.bounds.size : UIScreen.mainScreen.bounds.size; double r = MAX(sz.width, sz.height) / MAX(MIN(sz.width, sz.height), 1);
+            const char *was = !strcmp(a, "auto") ? "auto" : "device";   // a is gone once the variable is set
             char v[16]; if (r >= 1.3 && r < 1.77) snprintf(v, sizeof v, "%.3f", r); else strcpy(v, "0");
-            setenv("DM_SCREEN_ASPECT", v, 1); LOG("front end: picture shape auto: window %.0fx%.0f points (%.3f:1) → DM_SCREEN_ASPECT=%s", sz.width, sz.height, r, v);
+            setenv("DM_SCREEN_ASPECT", v, 1); LOG("front end: picture shape %s: window %.0fx%.0f points (%.3f:1) → DM_SCREEN_ASPECT=%s", was, sz.width, sz.height, r, v);
         }
     }
     dm_rotation_set(NULL);   // the launcher's pick (Play put it in the environment), a saved one with DM_LAUNCHER=0, or an env file's
@@ -325,19 +334,86 @@ void dm_rotation_set(const char *value) {
 - (void)viewDidLoad { [super viewDidLoad]; self.view.backgroundColor = UIColor.blackColor; }
 - (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews]; for (UIView *v in self.view.subviews) v.frame = dm_aspect_fit(self.view.bounds, g_picture_aspect); }
 @end
-static UIWindow *g_tv; static int g_tv_mode_was = -1;
+static int g_tv_mode_was = -1;
+// The most pixels across the picture on a TV: 1920 unless DM_TV_RES (the launcher's External display) asks for 1440 or 2160 lines. The game's picture is 1080p docked, so more is the present's
+// upscale (DM_PRESENT_UPSCALE) in place of the TV's. AirPlay stays at 1920: a 4K drawable showed black on an Apple TV, with the GPU at 60 ms a frame instead of 15. UIKit does not say how a
+// display is connected; the audio route does while the sound goes there too, so AirPlay with headphones on is not recognised. The route can arrive after the scene (tv_resize on its change)
+static BOOL tv_airplay(void) {
+    for (AVAudioSessionPortDescription *p in AVAudioSession.sharedInstance.currentRoute.outputs) if ([p.portType isEqualToString:AVAudioSessionPortAirPlay]) return YES;
+    return NO;
+}
+static CGFloat tv_max_width(void) {
+    const char *e = getenv("DM_TV_RES"); int lines = 1080;
+    if (e && *e) {
+        if (!strcmp(e, "1440") || !strcmp(e, "2160")) lines = atoi(e);
+        else if (strcmp(e, "1080") && strcmp(e, "1080-signal")) LOG("[RED] DM_TV_RES=%s: 1080, 1080-signal, 1440 or 2160; keeping 1080", e);
+    }
+    if (lines > 1080 && tv_airplay()) { LOG("front end: the TV is on AirPlay, its picture stays at 1080p (DM_TV_RES=%d is for a cable)", lines); lines = 1080; }
+    return lines * 16 / 9;
+}
+// DM_TV_RES=1080-signal: the cable carries 1920x1080 itself, for a projector or TV that takes a 4K signal and shows fewer pixels (the picture would be enlarged by iOS, then shrunk by the display).
+// nil: the display lists no such mode
+UIScreenMode *dm_tv_mode_1080(NSArray<UIScreenMode *> *modes) {
+    for (UIScreenMode *m in modes) if (m.size.width == 1920 && m.size.height == 1080) return m;
+    return nil;
+}
+// UIKit takes a mode other than the default before the screen has a window (Presenting content on a connected display): a window already there leaves its scene for the change. w nil: none yet
+void dm_tv_mode_set(UIWindowScene *ws, UIWindow *w, UIScreenMode *mode) {
+    if (w) { w.hidden = YES; w.windowScene = nil; }
+    ws.screen.currentMode = mode;
+    if (w) { w.windowScene = ws; w.frame = ws.screen.bounds; w.hidden = NO; }
+}
+static void tv_mode_changed(UIScreen *s);
+static void tv_signal(UIWindowScene *ws, UIWindow *w) {
+    UIScreen *s = ws.screen;
+    static BOOL forced;   // only a mode set here is taken back
+    const char *e = getenv("DM_TV_RES"); UIScreenMode *want = nil;
+    if (e && !strcmp(e, "1080-signal") && !tv_airplay()) {
+        want = dm_tv_mode_1080(s.availableModes);
+        if (!want) LOG("front end: the TV lists no 1920x1080 mode; its signal stays %.0fx%.0f", s.currentMode.size.width, s.currentMode.size.height);
+    }
+    BOOL force = want != nil;
+    if (!force && forced) want = s.preferredMode;
+    forced = force;
+    if (!want || CGSizeEqualToSize(want.size, s.currentMode.size)) return;
+    LOG("front end: TV signal %.0fx%.0f → %.0fx%.0f", s.currentMode.size.width, s.currentMode.size.height, want.size.width, want.size.height);
+    dm_tv_mode_set(ws, w, want);
+    if (w) tv_mode_changed(s);
+}
 void dm_screen_shape_wide(int wide);   // loader.c: 16:9 while the TV shows a game that draws the device's taller shape (profile screen_aspect live)
+static void tv_log_drawable(DmGameView *v) {   // the size the present scales to; below the cap when the display's scale holds no more
+    CGSize d = ((CAMetalLayer *)v.layer).drawableSize; LOG("front end: the TV's drawable is %.0fx%.0f (at most %.0f across)", d.width, d.height, v.maxPixelWidth);
+}
 static void tv_attach(void) {
     DmGameView *v = g_root.game; if (!g_tv || !v || v.superview == g_tv.rootViewController.view) return;
-    // at most 1080p: the game renders 1080p docked, and a 4K drawable only adds an upscale and a 4K stream (an AirPlay TV showed black, the GPU went from 15 to 60 ms a frame).
-    // Taken from the picture, not the screen, so a display of another shape still gets the full 1920 pixels across the picture (DmGameView layoutSubviews applies it)
-    v.maxPixelWidth = 1920;
+    // Taken from the picture, not the screen, so a display of another shape still gets all those pixels across the picture (DmGameView layoutSubviews applies it)
+    tv_signal(g_tv.windowScene, g_tv);
+    v.maxPixelWidth = tv_max_width();
     dm_screen_shape_wide(1);   // the present then reports 16:9 and front_picture_shape lays the view out again
     [g_tv.rootViewController.view addSubview:v]; [g_tv.rootViewController.view setNeedsLayout]; [g_root.view setNeedsLayout];   // the phone's pad takes the whole screen
-    CGRect f = dm_aspect_fit(g_tv.bounds, g_picture_aspect); CGFloat scale = MIN(g_tv.windowScene.screen.nativeScale, 1920.0 / MAX(f.size.width, 1));
+    CGRect f = dm_aspect_fit(g_tv.bounds, g_picture_aspect); CGFloat scale = MIN(g_tv.windowScene.screen.nativeScale, v.maxPixelWidth / MAX(f.size.width, 1));
     if (g_tv_mode_was < 0) g_tv_mode_was = dm_opmode();
     dm_set_opmode(1); dm_gamepad_opmode_changed();
     LOG("front end: TV connected (%.0fx%.0f points), the picture moves there at %.0fx%.0f, console mode", g_tv.bounds.size.width, g_tv.bounds.size.height, f.size.width * scale, f.size.height * scale);
+    UIScreen *s = g_tv.windowScene.screen; NSMutableArray<NSString *> *modes = [NSMutableArray array];   // what the display takes: a picture above 1080p needs a mode above it
+    for (UIScreenMode *m in s.availableModes) [modes addObject:[NSString stringWithFormat:@"%.0fx%.0f", m.size.width, m.size.height]];
+    LOG("front end: TV mode %.0fx%.0f (preferred %.0fx%.0f, scale %.2f, %ld Hz), modes %s", s.currentMode.size.width, s.currentMode.size.height, s.preferredMode.size.width, s.preferredMode.size.height,
+        s.nativeScale, (long)s.maximumFramesPerSecond, [modes componentsJoinedByString:@" "].UTF8String);
+    dispatch_async(dispatch_get_main_queue(), ^{ if (g_tv && v.window == g_tv) tv_log_drawable(v); });   // once laid out there
+}
+static void tv_resize(void) {   // main thread: the setting or the audio route changed while the TV shows the game
+    DmGameView *v = g_root.game; if (!g_tv || !v || v.superview != g_tv.rootViewController.view) return;
+    tv_signal(g_tv.windowScene, g_tv);
+    CGFloat w = tv_max_width(); if (w == v.maxPixelWidth) return;
+    v.maxPixelWidth = w; [v setNeedsLayout]; [v layoutIfNeeded];
+    tv_log_drawable(v);
+}
+static void tv_mode_changed(UIScreen *s) {   // main thread: the window takes the new mode's size, and the log says what the TV now gets
+    if (!g_tv || s != g_tv.windowScene.screen) return;
+    g_tv.frame = s.bounds; [g_tv.rootViewController.view setNeedsLayout]; [g_tv layoutIfNeeded];
+    UIEdgeInsets o = s.overscanCompensationInsets;
+    LOG("front end: TV mode now %.0fx%.0f (%.0fx%.0f points, scale %.2f, %ld Hz, overscan insets %.0f %.0f)", s.currentMode.size.width, s.currentMode.size.height, s.bounds.size.width, s.bounds.size.height, s.nativeScale, (long)s.maximumFramesPerSecond, o.top, o.left);
+    DmGameView *v = g_root.game; if (v && v.window == g_tv) { [v setNeedsLayout]; [v layoutIfNeeded]; tv_log_drawable(v); }
 }
 static void tv_detach(void) {
     DmGameView *v = g_root.game; g_tv = nil; v.maxPixelWidth = 0; dm_screen_shape_wide(0);
@@ -383,6 +459,7 @@ bool dm_setting_live(const char *env, const char *value) {
         dm_set_opmode(m); dm_gamepad_opmode_changed(); LOG("front end: console mode %s (in-game menu)", m ? "docked" : "handheld");
         return true;
     }
+    if (!strcmp(env, "DM_TV_RES")) { if (value) tv_resize(); return true; }
     if (!strcmp(env, "DM_ROTATION")) { if (value) dm_rotation_set(value); return true; }
     if (!strcmp(env, "DM_SHOW_FPS")) { if (value) [g_root showFPS:atoi(value) != 0]; return true; }
     if (!strcmp(env, "DM_TOUCH_HAPTICS")) { if (value) dm_gamepad_touch_feedback(atoi(value) != 0); return true; }
@@ -403,6 +480,7 @@ bool dm_setting_live(const char *env, const char *value) {
 @end
 @implementation DmTVSceneDelegate
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)o {
+    tv_signal((UIWindowScene *)scene, nil);   // before the window; the launcher's choice reaches the environment at Play, so a TV connected earlier changes in tv_attach
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     self.window.rootViewController = [DmTVVC new];
     self.window.hidden = NO;   // without a window iOS goes on mirroring the phone; not key, so the phone's window keeps the keyboard
@@ -424,7 +502,7 @@ static void front_ios_power_watch(void) {
         (void)n; LOG("front end: thermal state → %d (%.0f s after launch)", dm_thermal_now(), (now_ns() - g_t0_ns) / 1e9); }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSProcessInfoPowerStateDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
         (void)n; LOG("front end: Low Power Mode → %s (%.0f s after launch)", dm_low_power_now() ? "on" : "off", (now_ns() - g_t0_ns) / 1e9); screen_refresh(); }];
-    [NSNotificationCenter.defaultCenter addObserverForName:UIScreenModeDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { (void)n; screen_refresh(); }];
+    [NSNotificationCenter.defaultCenter addObserverForName:UIScreenModeDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { tv_mode_changed(n.object); screen_refresh(); }];
     screen_refresh();
     LOG("front end: thermal state %d, brightness %.2f, Low Power Mode %s, screen %d Hz", dm_thermal_now(), g_brightness, dm_low_power_now() ? "on" : "off", front_screen_max_fps());
 }
@@ -924,6 +1002,7 @@ static void front_ios_audio_watch(void) {
         BOOL moved = previous ? !front_ios_same_outputs(previous.outputs, session.currentRoute.outputs)
                               : reason != AVAudioSessionRouteChangeReasonCategoryChange;
         if (!moved && reason == AVAudioSessionRouteChangeReasonCategoryChange) return;
+        tv_resize();   // AirPlay or a cable (tv_max_width)
         int old_channels = dm_audio_route();
         front_ios_audio_channels(session);
         if (moved || (session.outputNumberOfChannels >= 6 ? 6 : 2) != old_channels) {

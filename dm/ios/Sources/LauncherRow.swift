@@ -147,6 +147,7 @@ enum Symbols {
         "DM_OPMODE": "console.handheld",
         "DM_DISPLAY_RES": "tv",
         "DM_PRESENT_UPSCALE": "square.arrowtriangle.4.outward",
+        "DM_TV_RES": "tv",
         "DM_UPSCALER": "sparkles",
         "DM_HDR": "sun.max",
         "DM_NVN_ANISO": "square.grid.3x3",
