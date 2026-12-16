@@ -192,6 +192,24 @@ static int files_mode(void) { const char *v = getenv("DM_SAVE_SYNC_FILES"); retu
 static int folder_ignored(const char *name, int top) {
     return name[0] == '.' || !strncmp(name, "~syncthing~", 11) || strstr(name, ".sync-conflict-") || (top && !strncmp(name, "save.dmsync", 11));
 }
+// The profile's device-local files (save_local, hle_fs.c dm_save_local): paths in the account save that the game rewrites on every device for that device alone
+// (Tears of the Kingdom's storage/CacheStorageKey.dat, written at each start). In a plain save folder they are left out of the hash, never sent, never removed from
+// the folder, and a pull keeps this device's: sent, every start of every device would change the folder, and two devices would draw Syncthing conflicts over them.
+// The Mac launcher links this file without hle_fs.c: it has none
+__attribute__((weak)) const char *dm_save_local(void) { return ""; }
+// rel ("save/<path>") is one of the space-separated paths of `list` (relative to the save), or with `holds`, a folder one of them is in
+static int local_match(const char *list, const char *rel, int holds) {
+    if (!list || !*list || strncmp(rel, "save/", 5)) return 0;
+    rel += 5; size_t n = strlen(rel);
+    for (const char *t = list; *t; ) {
+        t += strspn(t, " "); size_t k = strcspn(t, " ");
+        if (k && !strncmp(t, rel, n) && (holds ? k > n && t[n] == '/' : k == n)) return 1;
+        t += k;
+    }
+    return 0;
+}
+static int local_path(const char *list, const char *rel) { return local_match(list, rel, 0); }
+static const char *files_local(void) { const char *v = dm_save_local(); return v ? v : ""; }
 // A folder that is being written or is not all here: a temporary of Syncthing's from the last 10 minutes (one older is a transfer it gave up on), or an iCloud placeholder
 static int folder_busy(const char *dir, const char *name) {
     size_t n = strlen(name); struct stat st; char p[PATH_MAX];
@@ -203,7 +221,8 @@ static int folder_busy(const char *dir, const char *name) {
 
 // ---------- packing ----------
 // files: the hash domain of a plain save folder (the account save, no guest names); raw: `save` is such a folder itself (its ignored names left out)
-typedef struct { CC_SHA256_CTX sha; FILE *out; ss_meta *m; uint32_t entries; int files, raw; uint8_t buf[CHUNK]; } packer;
+// local: device-local paths left out (local_path; NULL: none)
+typedef struct { CC_SHA256_CTX sha; FILE *out; ss_meta *m; uint32_t entries; int files, raw; const char *local; uint8_t buf[CHUNK]; } packer;
 
 static int pack_entry(packer *k, const char *abs, const char *rel, const struct stat *st) {
     char guest[1024]; ssize_t gl = k->files ? 0 : getxattr(abs, GUEST_NAME, guest, sizeof guest, 0, XATTR_NOFOLLOW);
@@ -246,7 +265,10 @@ static int walk(const char *abs, const char *rel, packer *k) {
         if (k->raw && folder_busy(abs, v[i])) { errno = EAGAIN; r = -1; break; }
         if (k->raw && folder_ignored(v[i], !strchr(rel, '/'))) continue;
         char a[PATH_MAX], p[PATH_MAX]; struct stat st;
-        if (snprintf(a, sizeof a, "%s/%s", abs, v[i]) >= (int)sizeof a || snprintf(p, sizeof p, "%s/%s", rel, v[i]) >= (int)sizeof p || lstat(a, &st)) r = -1;
+        if (snprintf(a, sizeof a, "%s/%s", abs, v[i]) >= (int)sizeof a || snprintf(p, sizeof p, "%s/%s", rel, v[i]) >= (int)sizeof p) r = -1;
+        else if (local_path(k->local, p)) continue;
+        else if (lstat(a, &st)) r = -1;
+        else if (S_ISDIR(st.st_mode) && local_match(k->local, p, 1)) r = walk(a, p, k);   // a folder a device-local file is in: whether it is here is the device's too (an unpack makes it for what it holds)
         else if (S_ISDIR(st.st_mode)) { if (!(r = pack_entry(k, a, p, &st))) r = walk(a, p, k); }
         else if (S_ISREG(st.st_mode)) r = pack_entry(k, a, p, &st);
     }
@@ -288,15 +310,17 @@ static int pack_save_n(const char *save, int nfolders, packer *k) {
     return 0;
 }
 
-static int ss_scan_n(const char *save, int nfolders, ss_meta *m) {
+// local: the device-local paths left out in a plain save folder's hash domain (files_local(); another list reproduces a base hashed under it, base_domain)
+static int scan_local(const char *save, int nfolders, ss_meta *m, const char *local) {
     memset(m, 0, sizeof *m);
     packer *k = calloc(1, sizeof *k); if (!k) return -1;
-    k->m = m; k->files = files_mode(); int r = pack_save_n(save, nfolders, k), err = r ? errno : 0;
+    k->m = m; k->files = files_mode(); k->local = k->files ? local : NULL; int r = pack_save_n(save, nfolders, k), err = r ? errno : 0;
     free(k);
     if (r) errno = err;
     return r;
 }
 
+static int ss_scan_n(const char *save, int nfolders, ss_meta *m) { return scan_local(save, nfolders, m, files_local()); }
 int ss_scan(const char *save, ss_meta *m) { return ss_scan_n(save, 2, m); }
 
 static int pack_as(const char *save, const char *title, const char *out, int nfolders, ss_meta *m, int raw) {
@@ -304,7 +328,7 @@ static int pack_as(const char *save, const char *title, const char *out, int nfo
     upper_title(title, m->title, sizeof m->title);
     if (raw) snprintf(m->device, sizeof m->device, "save folder"); else device_name(m->device, sizeof m->device);
     packer *k = calloc(1, sizeof *k); if (!k) return -1;
-    k->m = m; k->files = raw || files_mode(); k->raw = raw; int r = -1, err = 0;
+    k->m = m; k->files = raw || files_mode(); k->raw = raw; k->local = k->files ? files_local() : NULL; int r = -1, err = 0;
     uint8_t hdr[HDR] = {0}; uint32_t version = 1;
     if (!(k->out = fopen(out, "wb")) || fwrite(hdr, 1, HDR, k->out) != HDR || pack_save_n(save, nfolders, k) || fwrite(END, 1, sizeof END, k->out) != sizeof END) { err = errno; goto done; }
     memcpy(hdr, MAGIC, 8); memcpy(hdr + 8, &version, 4); memcpy(hdr + 12, &k->entries, 4); memcpy(hdr + 16, m->hash, strlen(m->hash));
@@ -320,14 +344,17 @@ done:
 }
 static int ss_pack_n(const char *save, const char *title, const char *out, int nfolders, ss_meta *m) { return pack_as(save, title, out, nfolders, m, 0); }
 // A plain save folder's files as a packed save (out: NULL scans only), in the hash domain of DM_SAVE_SYNC_FILES. errno EAGAIN: being written (folder_busy)
-static int pack_folder(const char *dir, const char *title, const char *out, ss_meta *m) {
-    if (out) return pack_as(dir, title, out, 1, m, 1);
+static int scan_folder_local(const char *dir, ss_meta *m, const char *local) {
     memset(m, 0, sizeof *m);
     packer *k = calloc(1, sizeof *k); if (!k) return -1;
-    k->m = m; k->files = k->raw = 1; int r = pack_save_n(dir, 1, k), err = r ? errno : 0;
+    k->m = m; k->files = k->raw = 1; k->local = local; int r = pack_save_n(dir, 1, k), err = r ? errno : 0;
     free(k);
     if (r) errno = err;
     return r;
+}
+static int pack_folder(const char *dir, const char *title, const char *out, ss_meta *m) {
+    if (out) return pack_as(dir, title, out, 1, m, 1);
+    return scan_folder_local(dir, m, files_local());
 }
 
 int ss_pack(const char *save, const char *title, const char *out, ss_meta *m) { return ss_pack_n(save, title, out, 2, m); }
@@ -486,12 +513,39 @@ static choice_kind read_choice(char *hash) {
 }
 
 // ---------- the sync state, backups, the cloud's file ----------
-static void read_base(const char *save, char *out) {   // <save>.sync: the hash of the save last known to be the same here and in the cloud ("" for none)
-    char p[PATH_MAX], ln[128]; out[0] = 0;
+#define LOCAL_MAX 1024   // a profile's save_local list, as a plain save folder's sync state records it
+// <save>.sync: the hash of the save last known to be the same here and in the cloud ("" for none). A plain save folder's (.folder-sync) also names the device-local
+// paths that hash left out (local: "" when it names none, as one written before save_local had)
+static void read_base_local(const char *save, char *out, char *local) {
+    char p[PATH_MAX], ln[LOCAL_MAX + 16]; out[0] = 0; if (local) local[0] = 0;
     snprintf(p, sizeof p, files_mode() ? "%s.folder-sync" : "%s.sync", save);   // a plain save folder keeps its own: a packed file's base says nothing about it
     FILE *f = fopen(p, "r"); if (!f) return;
-    while (fgets(ln, sizeof ln, f)) if (!strncmp(ln, "base\t", 5) && strspn(ln + 5, "0123456789abcdef") == SS_HASH) { memcpy(out, ln + 5, SS_HASH); out[SS_HASH] = 0; }
+    while (fgets(ln, sizeof ln, f)) {
+        if (!strncmp(ln, "base\t", 5) && strspn(ln + 5, "0123456789abcdef") == SS_HASH) { memcpy(out, ln + 5, SS_HASH); out[SS_HASH] = 0; }
+        else if (local && !strncmp(ln, "local\t", 6)) { ln[strcspn(ln, "\n")] = 0; snprintf(local, LOCAL_MAX, "%s", ln + 6); }
+    }
     fclose(f);
+}
+static void read_base(const char *save, char *out) { read_base_local(save, out, NULL); }
+static int scan_local(const char *save, int nfolders, ss_meta *m, const char *local);
+static int scan_folder_local(const char *dir, ss_meta *m, const char *local);
+// A plain save folder's base hashed under another list of device-local paths (one written before the profile had save_local, or with another list) into today's
+// domain: the side that still hashes to it under that list, this device's first, is the one last synced, so its hash now is the base. Neither: the base stays,
+// and both count as changed. folder: the plain save folder; mine / theirs: the two sides' hashes now ("" or NULL for none); keep: written back (the start's, which the
+// sender then compares with), not only answered (the report's)
+static void write_base(const char *save, const char *hash);
+static void base_domain(const char *save, int nfolders, const char *folder, const char *mine, const char *theirs, char *base, int keep) {
+    char was[SS_HASH + 1], rec[LOCAL_MAX]; ss_meta m;
+    if (!files_mode() || !*base) return;
+    read_base_local(save, was, rec);
+    if (strcmp(was, base) || !strcmp(rec, files_local())) return;
+    const char *now = NULL;
+    if (mine && *mine && !scan_local(save, nfolders, &m, rec) && !strcmp(m.hash, base)) now = mine;
+    else if (theirs && *theirs && folder && !scan_folder_local(folder, &m, rec) && !strcmp(m.hash, base)) now = theirs;
+    if (!now) return;
+    SLOG("the last sync's state left out %s%s%s, not the profile's; this %s save is the one last synced", *rec ? "\"" : "no device-local files", rec, *rec ? "\"" : "", now == mine ? "device's" : "folder's");
+    snprintf(base, SS_HASH + 1, "%s", now);
+    if (keep) write_base(save, base);
 }
 
 static void write_base(const char *save, const char *hash) {   // written beside it and renamed over it: a cut-off write must not read as another base
@@ -501,6 +555,7 @@ static void write_base(const char *save, const char *hash) {   // written beside
     int err = f ? 0 : errno;
     if (f) {
         if (fprintf(f, "# save sync (dm/host/save_sync.h): the save last known to be the same here and in the cloud\nbase\t%s\n", hash) < 0) err = errno;
+        else if (files_mode() && *files_local() && fprintf(f, "local\t%s\n", files_local()) < 0) err = errno;   // the device-local paths the hash left out
         // Close even after a write error, and keep that error if close or cleanup fails too.
         if (fclose(f) && !err) err = errno;
         if (!err && rename(t, p)) err = errno;
@@ -1015,6 +1070,22 @@ static int recover(const char *save, const pull_journal *j) { return recover_n(s
 // saves are pruned only once this one is complete. kept: the backup of this device's save, "" when it had none.
 // 0: the cloud's save is in place. -1: this device's save is as it was. -2: it could not be put back: the journal stays, and the next start tries again (until then
 // the save is not mounted). errno: the first failure's
+// This device's device-local files (local_path) into the incoming save, which a plain save folder never carries: the swap then puts them back in place.
+// Copies (clones), so this device's save in the backups keeps them too
+static int keep_local(const char *here, const char *incoming) {
+    const char *t = files_local();
+    while (*t) {
+        t += strspn(t, " "); size_t k = strcspn(t, " ");
+        if (!k) break;
+        char from[PATH_MAX], to[PATH_MAX], dir[PATH_MAX]; struct stat st;
+        if (snprintf(from, sizeof from, "%s/%.*s", here, (int)k, t) >= (int)sizeof from || snprintf(to, sizeof to, "%s/%.*s", incoming, (int)k, t) >= (int)sizeof to) { errno = ENAMETOOLONG; return -1; }
+        t += k;
+        if (lstat(from, &st) || !S_ISREG(st.st_mode) || !access(to, F_OK)) continue;   // none here (the game makes its own), or the incoming save has one after all
+        snprintf(dir, sizeof dir, "%s", to); char *sl = strrchr(dir, '/'); if (sl) *sl = 0;
+        if (mkdirs(dir) || clonefile(from, to, 0)) return -1;
+    }
+    return 0;
+}
 static int pull_n(const char *save, int nfolders, const char *bundle, ss_meta *r, char *kept, size_t kn) {
     char tmp[PATH_MAX], here[2][PATH_MAX], incoming[2][PATH_MAX], old[2][PATH_MAX];
     char here_sz[2][PATH_MAX], incoming_sz[2][PATH_MAX], old_sz[2][PATH_MAX], jp[PATH_MAX];
@@ -1054,6 +1125,7 @@ static int pull_n(const char *save, int nfolders, const char *bundle, ss_meta *r
     }
     // A plain save folder brings the account save only: this device's device save and size records stay as they are (the journal names them in place, so recover leaves them)
     int files = files_mode(), need_kept = 0;
+    if (files && fresh[0] && j.had[0] == HAD_SAVE && keep_local(here[0], incoming[0])) { e = errno; rm_tree(tmp); errno = e; return -1; }
     for (int i = 0; i < nfolders; i++) if ((j.had[i] == HAD_SAVE && (!i || !files)) || (!files && j.had_size[i] == SIZE_PRESENT)) need_kept = 1;
     if (need_kept && backup_dir(save, "local", kept, kn)) { e = errno; kept[0] = 0; rm_tree(tmp); errno = e; return -1; }
     snprintf(j.kept, sizeof j.kept, "%s", kept);
@@ -1140,8 +1212,9 @@ static int put_file(const char *src, const struct stat *st, const char *dir, con
 }
 // The folder `dst` made the same as `src` (an unpacked save): changed files written first, then what the save no longer has removed. Ignored names stay, but this
 // file's own temporaries left by a kill go. *wrote counts the files written
-static int mirror_tree(const char *src, const char *dst, int top, int *wrote) {
-    char **v, **w; size_t n, m; int r = 0;
+// rel: dst's path in the save ("save" at the top), which the device-local paths (local_path) are named by: they are neither written nor removed
+static int mirror_tree(const char *src, const char *dst, const char *rel, int *wrote) {
+    char **v, **w; size_t n, m; int r = 0, top = !strchr(rel, '/');
     if (names_of(src, &v, &n)) return -1;
     for (size_t i = 0; i < n && !r; i++) {
         char a[PATH_MAX], b[PATH_MAX]; struct stat sa, sb;
@@ -1149,7 +1222,7 @@ static int mirror_tree(const char *src, const char *dst, int top, int *wrote) {
         if (S_ISDIR(sa.st_mode)) {
             if (!lstat(b, &sb) && !S_ISDIR(sb.st_mode) && unlink(b)) r = -1;   // a file where the save has a folder
             else if (mkdir(b, 0755) && errno != EEXIST) r = -1;
-            else r = mirror_tree(a, b, 0, wrote);
+            else { char sub[PATH_MAX]; r = snprintf(sub, sizeof sub, "%s/%s", rel, v[i]) >= (int)sizeof sub ? (errno = ENAMETOOLONG, -1) : mirror_tree(a, b, sub, wrote); }
         } else if (S_ISREG(sa.st_mode) && !same_file(a, b, &sa)) {
             if (!(r = put_file(a, &sa, dst, v[i]))) ++*wrote;
         }
@@ -1163,7 +1236,9 @@ static int mirror_tree(const char *src, const char *dst, int top, int *wrote) {
         snprintf(b, sizeof b, "%s/%s", dst, w[i]);
         if (w[i][0] == '.' && strstr(w[i], OWN_TMP)) { unlink(b); continue; }
         if (folder_ignored(w[i], top)) continue;
-        if (snprintf(a, sizeof a, "%s/%s", src, w[i]) >= (int)sizeof a) { errno = ENAMETOOLONG; r = -1; break; }
+        char sub[PATH_MAX];
+        if (snprintf(sub, sizeof sub, "%s/%s", rel, w[i]) >= (int)sizeof sub || snprintf(a, sizeof a, "%s/%s", src, w[i]) >= (int)sizeof a) { errno = ENAMETOOLONG; r = -1; break; }
+        if (local_path(files_local(), sub) || local_match(files_local(), sub, 1)) continue;   // nor the folder one is in
         if (access(a, F_OK) && errno == ENOENT && rm_tree(b)) r = -1;
     }
     err = r ? errno : 0;
@@ -1185,7 +1260,7 @@ static int store_folder(const char *save, const char *bundle, const char *folder
     if (pack_folder(folder, NULL, NULL, &cur)) err = errno;
     else if (strcmp(cur.hash, expected->present ? expected->hash : "")) res = SS_STORE_STALE;
     else if (mirror_begin(save)) err = errno;
-    else if (mirror_tree(from, folder, 1, &wrote)) { err = errno; SRED("copying into the save folder %s stopped (errno=%d) after %d file(s): the next send finishes it", folder, err, wrote); }
+    else if (mirror_tree(from, folder, FOLDERS[0], &wrote)) { err = errno; SRED("copying into the save folder %s stopped (errno=%d) after %d file(s): the next send finishes it", folder, err, wrote); }
     else { mirror_done(save); res = SS_STORE_OK; SLOG("the save folder %s: %d file(s) written", folder, wrote); }
     close(fd);
 out:
@@ -1471,6 +1546,7 @@ static int mount_once_user(const char *save, const char *title, int user, int al
     else if (got > 0 && rr == SS_READ_MALFORMED) { SRED("the cloud's save %s is damaged: playing on with this device's, which replaces it (the damaged file is kept)", cloud); got = 0; damaged = 1; }
     else if (got > 0 && strcasecmp(other.title, title)) { SRED("the cloud's save %s is %s's, not %s's: not used", cloud, other.title, title); got = -1; }
     if (got < 0) { SLOG("playing on with this device's save; it is not sent until it has been compared with the cloud's"); failed = 1; }
+    if (got >= 0 && !damaged) base_domain(save, nfolders, cloud, mine.hash, got > 0 ? other.hash : NULL, base, 1);
     if (got >= 0 && mirror_pending(save)) {   // a copy into the plain save folder stopped part way: what is there is this device's, half written, so it counts as the last sync
         SLOG("a copy into the save folder did not finish: this device's save goes there again");
         snprintf(base, sizeof base, "%s", got > 0 ? other.hash : ""); write_base(save, base);
@@ -1579,6 +1655,7 @@ int save_sync_report_user(const char *save, const char *title, const char *folde
         }
         if (got > 0 && strcasecmp(other.title, title)) same = 0;
     }
+    if (got >= 0 && !damaged && same) base_domain(dd, nfolders, cloud, mine.hash, got > 0 ? other.hash : NULL, base, 0);
     if (got >= 0 && mirror_pending(dd)) snprintf(base, sizeof base, "%s", got > 0 ? other.hash : "");   // as the mount takes a copy into the save folder that did not finish
     pull_journal j; int pending = journal_read(dd, &j) != 0;   // a pull that did not finish: what is in place may be half the cloud's, so no comparison is offered;
     if (got >= 0 && same && !pending) ss_decide(mine.hash, damaged ? "" : base, got > 0 ? other.hash : "", mine.saved, other.saved, 1, &both);   // the mount puts this device's save back, then compares
