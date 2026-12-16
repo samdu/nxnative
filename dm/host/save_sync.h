@@ -18,7 +18,9 @@
 // over its own, files the save no longer has removed last, only after the folder was found unchanged since it was read. A folder cannot be swapped whole, so
 // <DM_SAVE>.mirror marks a mirror in progress: after a kill, the folder (part old, part new) counts as the one last synced and this device's save goes out again.
 // A folder Syncthing is writing (a recent .syncthing.* file) or one iCloud has not downloaded (.<name>.icloud) cannot be read now. Ignored there, and never removed:
-// dot files (.stfolder, .stignore, .DS_Store), ~syncthing~*, *.sync-conflict-*, and save.dmsync* at its top.
+// dot files (.stfolder, .stignore, .DS_Store), ~syncthing~*, *.sync-conflict-*, and save.dmsync* at its top. The profile's device-local files (save_local, e.g. a key the game
+// rewrites at every start) are left out of both sides' hashes, never sent or removed, and a pull keeps this device's; the sync state names them, and a base hashed
+// with another list is matched to the side that still hashes to it under that list.
 // With sync on or off (unless DM_SAVE_BACKUPS=0), the first save mount also stages and atomically publishes a clone of the save the game starts from in
 // <DM_SAVE>-backups/<date> start when its hash differs from the newest start copy's (checked via <backup>/.hash without re-hashing the backup); the newest
 // 10 stay within a 256 MiB logical byte budget (always keeping at least the newest 1), and on iOS <DM_SAVE>-backups is excluded from device backups.
@@ -80,6 +82,7 @@ int save_store_acquire_temp(const char *base, uint64_t *token_out);
 void save_store_release(uint64_t token);
 
 const char *dm_save_title(void);          // the title ID the cloud file is named after (hle_fs.c, from the game's profile): for a front end in the host's process (the iPhone launcher)
+const char *dm_save_local(void);          // the profile's save_local, or DM_SAVE_LOCAL (hle_fs.c): space-separated paths in the account save that stay on each device in a plain save folder ("" for none)
 // The game's first save mount (hle_fs.c): acquires store ownership, puts back this device's save from a pull of the cloud's that did not finish (<save>.pull, whatever DM_SAVE_SYNC says),
 // cleans leftover backup staging, brings the cloud's save in when it is the one to keep, keeps the start copy, and starts the sender.
 // 0 (SS_LOCK_OK): the save may be mounted (whether or not the cloud's came in);

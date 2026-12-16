@@ -26,6 +26,10 @@ shader_versions	v720896
 modules	main subsdk0 sdk
 romfs_marker	Pack/ZsDic.pack.zs
 zip_store	.zs:.bwav:.mc:.webm:.metallib
+# The game writes a new 9-byte storage/CacheStorageKey.dat at every start (save commit #1, before the title screen); bytes 1-4 are a little-endian count of seconds
+# (two copies made 30185 s apart differ by 30185), and Peanuts writes zeros there.
+# A plain save folder keeps it on each device: synced, every start of every device changed the folder, and two devices drew Syncthing conflicts over it
+save_local	storage/CacheStorageKey.dat
 
 # ---- Memory ----
 # The NPDM declares 24 MB of system resource, so IsVirtualAddressMemoryEnabled is true and the game's memory lives in the alias region (as Engage's, see 0100A6301214E000/game.tsv).

@@ -1231,6 +1231,7 @@ HLE_FORCE("_ZN2nn2fs21MountSaveDataReadOnlyEPKcNS_13ApplicationIdERKNS_7account3
     LOG("[RED] fs read-only mount of another program's save data %s: program %016llx, the host has none", name, (unsigned long long)app); return 0x7d402u;   // fs ResultTargetNotFound
 }
 const char *dm_save_title(void) { return DM_GAME_ID; }   // save_sync.h: the iPhone launcher names the cloud file with it before the game runs
+const char *dm_save_local(void) { const char *v = getenv("DM_SAVE_LOCAL"); return v ? v : DM_GAME_SAVE_LOCAL; }   // save_sync.h: the profile's device-local save files (save_local; DM_SAVE_LOCAL overrides it), which a plain save folder never carries
 HLE_FORCE("_ZN2nn2fs13MountSaveDataEPKcRKNS_7account3UidE", "fsp-srv; each registered account has its own host save transaction", Result, h_fs_MountSave, const char *name, const void *uid) { dm_thread_service_request();
     // NULL is the host's internal primary/device-save route, not a guest UID.
     int user = uid ? dm_account_user(uid) : 0;

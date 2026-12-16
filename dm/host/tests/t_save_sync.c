@@ -30,7 +30,8 @@
 //        and a save the mount refuses (a journal that cannot be put back or read) is not copied
 //   (23) a plain save folder (DM_SAVE_SYNC_FILES): a new device takes the folder's files and none of the folder's other files; a save sends only the changed file;
 //        another device's save comes in; a removed file goes; a folder Syncthing is writing is not read; both changed waits for a choice with no front end;
-//        a copy that stops part way is finished at the next start without a question; a second device's first sync asks
+//        a copy that stops part way is finished at the next start without a question; a second device's first sync asks; the profile's device-local files
+//        (save_local) are neither sent nor brought in and survive a pull, nor removed with their folder, and a sync state from before save_local is matched to the side it still describes
 #include "../save_sync.h"
 static int test_snapshot_committed_unlocked(const char *save, const char *snap);
 #define ss_snapshot_committed_unlocked test_snapshot_committed_unlocked
@@ -215,6 +216,11 @@ static void mkd(const char *p) { char c[1200]; snprintf(c, sizeof c, "%s", p); f
 static void set_mtime(const char *p, time_t t) { struct timeval tv[2] = {{t, 0}, {t, 0}}; utimes(p, tv); }
 static time_t mtime_of(const char *p) { struct stat st; return stat(p, &st) ? 0 : st.st_mtimespec.tv_sec; }
 static int exists(const char *p) { return !access(p, F_OK); }
+static int file_has(const char *p, const char *needle) {   // the file holds needle
+    char buf[4096]; FILE *f = fopen(p, "r"); if (!f) return 0;
+    size_t n = fread(buf, 1, sizeof buf - 1, f); fclose(f); buf[n] = 0;
+    return strstr(buf, needle) != NULL;
+}
 
 static int is_side_backup(const char *name, const char *side) {
     if (strlen(name) < 20) return 0;
@@ -1628,6 +1634,43 @@ int main(int argc, char **argv) {
         CHECK(session(S2, F, NULL, NULL) == NOT_SENT, "files: its first sync with a save on both sides sends nothing");
         snprintf(p, sizeof p, "%s/option.sav", S2); snprintf(q, sizeof q, "%s/option.sav", F);
         CHECK(same(p, "dev2") && same(q, "other-device"), "files: neither replaced");
+        // (i) the profile's device-local file (save_local, DM_SAVE_LOCAL here): rewritten at a start, it is not sent; another device's copy in the folder is no change
+        // to bring in and is never replaced or removed; a pull of the folder's save keeps this device's
+        char K[1400], KF[1400]; setenv("DM_SAVE_LOCAL", "storage/key.dat", 1);
+        snprintf(K, sizeof K, "%s/storage/key.dat", S); snprintf(KF, sizeof KF, "%s/storage/key.dat", F);
+        snprintf(p, sizeof p, "%s/storage", S); mkd(p);   // the game's folder for it, as TotK's storage/
+        CHECK(session(S, F, "storage/key.dat", "key-mine") == 0, "local: a start that writes only the device-local file is in step");
+        CHECK(same(K, "key-mine") && !exists(KF), "local: the device-local file stays on this device");
+        snprintf(p, sizeof p, "%s/storage", F); mkd(p); put(KF, "key-peanuts");
+        CHECK(!save_sync_report(S, DM_GAME_ID, F, 5000, line, sizeof line) && strstr(line, "conflict=0"), "local: another device's copy in the folder is no conflict (%s)", line);
+        { const char *l = strstr(line, "local="), *c2 = strstr(line, "chash=");
+          CHECK(l && c2 && !strncmp(l + 6, c2 + 6, SS_HASH), "local: nor a change: the two saves hash the same (%s)", line); }
+        snprintf(q, sizeof q, "%s/option.sav", F); put(q, "dev-x"); set_mtime(q, 1950000000);
+        CHECK(session(S, F, NULL, NULL) == 0, "local: the start after another device saved");
+        snprintf(p, sizeof p, "%s/option.sav", S);
+        CHECK(same(p, "dev-x") && same(K, "key-mine") && same(KF, "key-peanuts"), "local: the folder's save came in, and each side kept its own device-local file");
+        CHECK(session(S, F, "option.sav", "mine-x") == 0 && same(q, "mine-x") && same(KF, "key-peanuts"), "local: a save goes out and leaves the folder's device-local file");
+        // (j) a sync state written with no device-local paths (before the profile had save_local), on a device and folder of their own: the side that still hashes to
+        // it under that list is the one last synced, so the folder's newer save comes in without a question, and the state names the paths from then on.
+        // (i) went the other way: its first start met a state that named the profile's paths
+        char F3[1200], S3[1200], K3[1400], KF3[1400];
+        snprintf(F3, sizeof F3, "%s/plain3/user/%s", root, DM_GAME_ID); snprintf(S3, sizeof S3, "%s/plain3/dev/save", root); mkd(F3); mkd(S3);
+        snprintf(K3, sizeof K3, "%s/storage/key.dat", S3); snprintf(KF3, sizeof KF3, "%s/storage/key.dat", F3);
+        snprintf(p, sizeof p, "%s/storage", S3); mkd(p);
+        setenv("DM_SAVE_LOCAL", "", 1);
+        CHECK(session(S3, F3, "option.sav", "opt3") == 0 && session(S3, F3, "storage/key.dat", "key-old") == 0 && same(KF3, "key-old"), "local: with no device-local paths, the file is sent as part of the save");
+        snprintf(p, sizeof p, "%s.folder-sync", S3); CHECK(exists(p) && !file_has(p, "local\t"), "local: that state names no device-local paths");
+        setenv("DM_SAVE_LOCAL", "storage/key.dat", 1);
+        snprintf(q, sizeof q, "%s/option.sav", F3); put(q, "dev-y"); set_mtime(q, 1960000000); put(KF3, "key-other");
+        CHECK(!save_sync_report(S3, DM_GAME_ID, F3, 5000, line, sizeof line) && strstr(line, "conflict=0"), "local: the report finds the last sync under the old list (%s)", line);
+        CHECK(session(S3, F3, NULL, NULL) == 0, "local: the start after the profile gained save_local");
+        snprintf(u, sizeof u, "%s/option.sav", S3);
+        CHECK(same(u, "dev-y") && same(K3, "key-old") && same(KF3, "key-other"), "local: the folder's newer save came in, and each side kept its device-local file");
+        CHECK(file_has(p, "local\tstorage/key.dat"), "local: the state names the device-local paths now");
+        // (k) a save with no folder for the device-local file: the folder's copy, and the folder it is in, stay
+        snprintf(u, sizeof u, "%s/storage", S3); rm_tree(u);
+        CHECK(session(S3, F3, "option.sav", "opt3-k") == 0 && same(q, "opt3-k") && same(KF3, "key-other"), "local: a folder holding the device-local file is not removed from the save folder");
+        unsetenv("DM_SAVE_LOCAL");
         unsetenv("DM_SAVE_SYNC_FILES");
     }
 
